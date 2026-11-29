@@ -1,0 +1,307 @@
+/**
+ * Procedural drawing: tiles, stacks, board cells and icons are all drawn with Phaser
+ * Graphics. No image files.
+ *
+ * A tile is a hexagonal prism seen from slightly above: a pointy-top hexagon squashed
+ * vertically by TILT for the top face, with the side showing below it. Tiles in a stack sit
+ * TILE_STEP of a tile radius above each other.
+ */
+import type Phaser from 'phaser';
+import { hexCorners } from '../core/hex';
+import { type Glyph, TILE_COLORS, UI, mix } from './palette';
+
+type G = Phaser.GameObjects.Graphics;
+
+/** Vertical squash of the board (how far we look down on it: 1 = straight down). */
+export const TILT = 0.78;
+/** A tile's height, in tile radii (the vertical offset between stacked tiles). */
+export const TILE_STEP = 0.2;
+/** Stacks taller than this are drawn compressed to this height, with a count. */
+export const MAX_DRAWN = 12;
+
+/** Squashed pointy-top hexagon corners. */
+export function hexPoints(cx: number, cy: number, r: number): Phaser.Math.Vector2[] {
+  return hexCorners(0, 0, r).map((p) => ({ x: cx + p.x, y: cy + p.y * TILT })) as unknown as Phaser.Math.Vector2[];
+}
+
+/** One prism tile with its top face centred at (cx, cy). */
+export function drawTile(g: G, color: number, cx: number, cy: number, r: number, step = TILE_STEP, glyph = false) {
+  const c = TILE_COLORS[color];
+  const h = r * step;
+  // side: the hexagon shifted down by the tile height, under the top face
+  g.fillStyle(c.dark, 1);
+  g.fillPoints(hexPoints(cx, cy + h + r * 0.02, r), true);
+  g.fillStyle(c.base, 1);
+  g.fillPoints(hexPoints(cx, cy + h * 0.8, r), true);
+  // top face, with a soft highlight
+  g.fillStyle(c.light, 1);
+  g.fillPoints(hexPoints(cx, cy, r), true);
+  g.fillStyle(mix(c.light, 0xffffff, 0.35), 0.5);
+  g.fillPoints(hexPoints(cx - r * 0.06, cy - r * 0.05 * TILT, r * 0.62), true);
+  g.fillStyle(c.light, 1);
+  g.fillPoints(hexPoints(cx, cy + r * 0.02, r * 0.58), true);
+  if (glyph) drawGlyph(g, c.glyph, cx, cy, r * 0.34, mix(c.dark, 0x000000, 0.35), 0.8);
+}
+
+/** Vertical spacing between tiles of a stack of n (compressed above MAX_DRAWN). */
+export const stackStep = (n: number, r: number) => r * TILE_STEP * (n > MAX_DRAWN ? MAX_DRAWN / n : 1);
+
+/** Where the top face of tile i (0 = bottom) of a stack of n sits, relative to the cell centre. */
+export const tileY = (i: number, n: number, r: number) => -i * stackStep(n, r);
+
+/**
+ * A stack of tiles (bottom to top) standing on (cx, cy). The top tile shows its colour's
+ * symbol; stacks taller than MAX_DRAWN are compressed and labelled by the caller.
+ */
+export function drawStack(g: G, stack: number[], cx: number, cy: number, r: number) {
+  const n = stack.length;
+  const step = stackStep(n, r);
+  for (let i = 0; i < n; i++) drawTile(g, stack[i], cx, cy - i * step, r, step / r + 0.02, i === n - 1);
+}
+
+/** An empty board cell: a shallow socket. */
+export function drawCell(g: G, cx: number, cy: number, r: number, hot = 0) {
+  g.fillStyle(UI.cellEdge, 1);
+  g.fillPoints(hexPoints(cx, cy + r * 0.06, r * 0.96), true);
+  g.fillStyle(hot ? mix(UI.cell, UI.cellHot, hot) : UI.cell, 1);
+  g.fillPoints(hexPoints(cx, cy, r * 0.92), true);
+  g.fillStyle(0x000000, 0.18);
+  g.fillPoints(hexPoints(cx, cy - r * 0.04, r * 0.8), true);
+}
+
+/** A blocked cell: a stone pillar a little taller than one tile. */
+export function drawStone(g: G, cx: number, cy: number, r: number) {
+  const h = r * 0.5;
+  g.fillStyle(UI.stoneDark, 1);
+  g.fillPoints(hexPoints(cx, cy + r * 0.04, r * 0.96), true);
+  g.fillStyle(UI.stone, 1);
+  g.fillPoints(hexPoints(cx, cy - h * 0.15, r * 0.96), true);
+  g.fillStyle(UI.stoneLight, 1);
+  g.fillPoints(hexPoints(cx, cy - h, r * 0.96), true);
+  // a few chips so it reads as rock, not as a grey tile
+  g.fillStyle(UI.stone, 1);
+  g.fillCircle(cx - r * 0.3, cy - h - r * 0.08, r * 0.09);
+  g.fillCircle(cx + r * 0.22, cy - h + r * 0.12, r * 0.07);
+  g.fillCircle(cx + r * 0.05, cy - h - r * 0.25, r * 0.05);
+}
+
+export function drawGlyph(g: G, kind: Glyph, cx: number, cy: number, r: number, color: number, alpha = 1) {
+  g.fillStyle(color, alpha);
+  const sy = TILT; // symbols lie on the tilted top face
+  switch (kind) {
+    case 'circle':
+      g.fillEllipse(cx, cy, r * 1.6, r * 1.6 * sy);
+      break;
+    case 'square':
+      g.fillRect(cx - r * 0.75, cy - r * 0.75 * sy, r * 1.5, r * 1.5 * sy);
+      break;
+    case 'triangle':
+      g.fillTriangle(cx, cy - r * 0.95 * sy, cx + r * 0.95, cy + r * 0.7 * sy, cx - r * 0.95, cy + r * 0.7 * sy);
+      break;
+    case 'diamond':
+      g.fillTriangle(cx, cy - r * sy, cx + r * 0.8, cy, cx - r * 0.8, cy);
+      g.fillTriangle(cx, cy + r * sy, cx + r * 0.8, cy, cx - r * 0.8, cy);
+      break;
+    case 'cross': {
+      const t = r * 0.34;
+      g.fillRect(cx - r * 0.9, cy - t * sy, r * 1.8, t * 2 * sy);
+      g.fillRect(cx - t, cy - r * 0.9 * sy, t * 2, r * 1.8 * sy);
+      break;
+    }
+    case 'star': {
+      const pts: { x: number; y: number }[] = [];
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const rad = i % 2 ? r * 0.45 : r * 1.05;
+        pts.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad * sy });
+      }
+      g.fillPoints(pts as unknown as Phaser.Math.Vector2[], true);
+      break;
+    }
+    case 'ring':
+      g.lineStyle(r * 0.42, color, alpha);
+      g.strokeEllipse(cx, cy, r * 1.5, r * 1.5 * sy);
+      break;
+  }
+}
+
+/** A flat colour chip with its symbol (HUD goal chips, legend). */
+export function drawChip(g: G, color: number, cx: number, cy: number, r: number) {
+  const c = TILE_COLORS[color];
+  g.fillStyle(c.dark, 1);
+  g.fillPoints(hexCorners(cx, cy + r * 0.12, r) as unknown as Phaser.Math.Vector2[], true);
+  g.fillStyle(c.light, 1);
+  g.fillPoints(hexCorners(cx, cy, r) as unknown as Phaser.Math.Vector2[], true);
+  drawFlatGlyph(g, c.glyph, cx, cy, r * 0.42, mix(c.dark, 0x000000, 0.35));
+}
+
+/** Glyph without the tilt (for flat chips). */
+function drawFlatGlyph(g: G, kind: Glyph, cx: number, cy: number, r: number, color: number) {
+  g.fillStyle(color, 0.85);
+  switch (kind) {
+    case 'circle':
+      g.fillCircle(cx, cy, r * 0.8);
+      break;
+    case 'square':
+      g.fillRect(cx - r * 0.7, cy - r * 0.7, r * 1.4, r * 1.4);
+      break;
+    case 'triangle':
+      g.fillTriangle(cx, cy - r * 0.9, cx + r * 0.9, cy + r * 0.7, cx - r * 0.9, cy + r * 0.7);
+      break;
+    case 'diamond':
+      g.fillTriangle(cx, cy - r, cx + r * 0.75, cy, cx - r * 0.75, cy);
+      g.fillTriangle(cx, cy + r, cx + r * 0.75, cy, cx - r * 0.75, cy);
+      break;
+    case 'cross': {
+      const t = r * 0.32;
+      g.fillRect(cx - r * 0.85, cy - t, r * 1.7, t * 2);
+      g.fillRect(cx - t, cy - r * 0.85, t * 2, r * 1.7);
+      break;
+    }
+    case 'star':
+      drawStarShape(g, cx, cy, r, r * 0.45);
+      break;
+    case 'ring':
+      g.lineStyle(r * 0.4, color, 0.85);
+      g.strokeCircle(cx, cy, r * 0.7);
+      break;
+  }
+}
+
+export function drawStarShape(g: G, cx: number, cy: number, ro: number, ri: number) {
+  const pts: { x: number; y: number }[] = [];
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 ? ri : ro;
+    pts.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad });
+  }
+  g.fillPoints(pts as unknown as Phaser.Math.Vector2[], true);
+}
+
+
+export type IconName =
+  | 'undo'
+  | 'restart'
+  | 'hint'
+  | 'back'
+  | 'next'
+  | 'grid'
+  | 'sound'
+  | 'mute'
+  | 'buzz'
+  | 'nobuzz'
+  | 'lock'
+  | 'play'
+  | 'home';
+
+/** Simple line icons centred at (cx, cy) within a box of size s. */
+export function drawIcon(g: G, name: IconName, cx: number, cy: number, s: number, color: number) {
+  const lw = Math.max(2, s * 0.11);
+  g.lineStyle(lw, color, 1);
+  g.fillStyle(color, 1);
+  const r = s * 0.32;
+  const arc = (a0: number, a1: number, rad = r, anticlockwise = false) => {
+    g.beginPath();
+    g.arc(cx, cy, rad, a0, a1, anticlockwise);
+    g.strokePath();
+  };
+  switch (name) {
+    case 'undo': {
+      arc(Math.PI * 1.05, Math.PI * 2.35);
+      const ax = cx + Math.cos(Math.PI * 1.05) * r;
+      const ay = cy + Math.sin(Math.PI * 1.05) * r;
+      g.fillTriangle(ax - s * 0.17, ay - s * 0.02, ax + s * 0.13, ay - s * 0.05, ax - s * 0.03, ay + s * 0.2);
+      break;
+    }
+    case 'restart': {
+      arc(Math.PI * 1.7, Math.PI * 3.35);
+      const ax = cx + Math.cos(Math.PI * 1.7) * r;
+      const ay = cy + Math.sin(Math.PI * 1.7) * r;
+      g.fillTriangle(ax - s * 0.14, ay - s * 0.14, ax + s * 0.16, ay - s * 0.02, ax - s * 0.06, ay + s * 0.15);
+      break;
+    }
+    case 'hint': {
+      // light bulb
+      g.strokeCircle(cx, cy - s * 0.08, s * 0.24);
+      g.fillRect(cx - s * 0.12, cy + s * 0.18, s * 0.24, s * 0.07);
+      g.fillRect(cx - s * 0.09, cy + s * 0.29, s * 0.18, s * 0.06);
+      g.lineBetween(cx, cy - s * 0.2, cx, cy + s * 0.02);
+      break;
+    }
+    case 'back':
+      g.lineBetween(cx + s * 0.18, cy - s * 0.28, cx - s * 0.12, cy);
+      g.lineBetween(cx - s * 0.12, cy, cx + s * 0.18, cy + s * 0.28);
+      break;
+    case 'next':
+      g.lineBetween(cx - s * 0.12, cy - s * 0.28, cx + s * 0.18, cy);
+      g.lineBetween(cx + s * 0.18, cy, cx - s * 0.12, cy + s * 0.28);
+      break;
+    case 'play':
+      g.fillTriangle(cx - s * 0.2, cy - s * 0.3, cx + s * 0.3, cy, cx - s * 0.2, cy + s * 0.3);
+      break;
+    case 'grid':
+      for (let i = 0; i < 2; i++)
+        for (let j = 0; j < 2; j++)
+          g.fillRoundedRect(cx - s * 0.3 + i * s * 0.33, cy - s * 0.3 + j * s * 0.33, s * 0.27, s * 0.27, s * 0.06);
+      break;
+    case 'sound':
+    case 'mute': {
+      g.fillRect(cx - s * 0.32, cy - s * 0.1, s * 0.14, s * 0.2);
+      g.fillTriangle(cx - s * 0.2, cy - s * 0.1, cx + s * 0.02, cy - s * 0.3, cx + s * 0.02, cy + s * 0.3);
+      g.fillTriangle(cx - s * 0.2, cy + s * 0.1, cx + s * 0.02, cy + s * 0.3, cx - s * 0.2, cy - s * 0.1);
+      if (name === 'sound') {
+        g.beginPath();
+        g.arc(cx + s * 0.05, cy, s * 0.17, -0.8, 0.8);
+        g.strokePath();
+        g.beginPath();
+        g.arc(cx + s * 0.05, cy, s * 0.3, -0.8, 0.8);
+        g.strokePath();
+      } else {
+        g.lineBetween(cx + s * 0.1, cy - s * 0.12, cx + s * 0.32, cy + s * 0.12);
+        g.lineBetween(cx + s * 0.32, cy - s * 0.12, cx + s * 0.1, cy + s * 0.12);
+      }
+      break;
+    }
+    case 'buzz':
+    case 'nobuzz': {
+      g.strokeRoundedRect(cx - s * 0.13, cy - s * 0.26, s * 0.26, s * 0.52, s * 0.06);
+      if (name === 'buzz') {
+        g.lineBetween(cx - s * 0.26, cy - s * 0.12, cx - s * 0.26, cy + s * 0.12);
+        g.lineBetween(cx + s * 0.26, cy - s * 0.12, cx + s * 0.26, cy + s * 0.12);
+        g.lineBetween(cx - s * 0.36, cy - s * 0.06, cx - s * 0.36, cy + s * 0.06);
+        g.lineBetween(cx + s * 0.36, cy - s * 0.06, cx + s * 0.36, cy + s * 0.06);
+      } else g.lineBetween(cx - s * 0.3, cy + s * 0.3, cx + s * 0.3, cy - s * 0.3);
+      break;
+    }
+    case 'home':
+      g.fillTriangle(cx - s * 0.32, cy - s * 0.02, cx, cy - s * 0.32, cx + s * 0.32, cy - s * 0.02);
+      g.fillRect(cx - s * 0.22, cy - s * 0.04, s * 0.44, s * 0.32);
+      break;
+    case 'lock':
+      g.fillRoundedRect(cx - s * 0.22, cy - s * 0.04, s * 0.44, s * 0.34, s * 0.06);
+      g.beginPath();
+      g.arc(cx, cy - s * 0.06, s * 0.15, Math.PI, 0);
+      g.strokePath();
+      g.lineBetween(cx - s * 0.15, cy - s * 0.06, cx - s * 0.15, cy - s * 0.02);
+      g.lineBetween(cx + s * 0.15, cy - s * 0.06, cx + s * 0.15, cy - s * 0.02);
+      break;
+  }
+}
+
+/** Gold star (filled) or empty slot. */
+export function drawStar(g: G, cx: number, cy: number, r: number, filled: boolean) {
+  if (filled) {
+    g.fillStyle(0xb07a00, 1);
+    drawStarShape(g, cx, cy + r * 0.08, r, r * 0.48);
+    g.fillStyle(UI.accent, 1);
+    drawStarShape(g, cx, cy, r, r * 0.48);
+    g.fillStyle(0xfff1b8, 0.8);
+    drawStarShape(g, cx - r * 0.12, cy - r * 0.14, r * 0.38, r * 0.18);
+  } else {
+    g.fillStyle(0x000000, 0.3);
+    drawStarShape(g, cx, cy + r * 0.06, r, r * 0.48);
+    g.fillStyle(0x50557f, 1);
+    drawStarShape(g, cx, cy, r, r * 0.48);
+  }
+}
+
