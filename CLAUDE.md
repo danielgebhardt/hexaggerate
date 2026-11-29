@@ -1,40 +1,95 @@
 # hexaggerate: notes for Claude
 
-_Created from the home lab's `app-template` (home-lab runbook 07 §16). Replace the placeholders as the project takes shape._
-
 ## About
-- What it is, who uses it: a small game for the web (installable, offline web app) and Android. So far only the
-  skeleton exists: a title screen that says "Hexaggerate". The game itself is still to be described.
+- What it is, who uses it: an original hex-stacking **puzzle** game for Android, iOS and the web, by the owner, played
+  on real phones. Place stacks of coloured hexagon tiles on a hex board; matching top colours flow together; runs of
+  10 burst. Unlike most of the genre it is not endless: every level has a fixed queue, so it is deterministic, a
+  solver can solve it, and it has a par. 5 hand-made levels so far (`basics-01` … `basics-05`).
+- Use genre mechanics only: our own name, art and levels. Never copy the look, names or levels of an existing game.
+- Display name: `GAME_NAME` in `src/name.ts` (the working title; index.html and the manifest take it from there).
 - Source of truth: the lab's Forgejo, `https://git.lab.dgebhardt.com/daniel/hexaggerate` (private).
+- Sister project with the same stack and architecture: Blockers Gonna Block (GitHub,
+  `danielgebhardt/blockers-gonna-block`; read-only reference, never push or comment there).
 
 ## Stack and commands
-- Same stack as our game sortymcsortsort: TypeScript, [Phaser 4](https://phaser.io), Vite, Vitest; Playwright for the
-  web-app check. Node 24 (`.nvmrc`). Every dependency is pinned to an exact version (`.npmrc` has `save-exact=true`);
-  `playwright` must stay an exact dev dependency.
-- Not here yet, on purpose: the Android wrapper (Capacitor in sortymcsortsort), iOS, GitHub workflows and releases.
-  They come later with the GitHub copy.
-- Layout: `src/core/` pure logic, no Phaser (unit-tested in `tests/`); `src/scenes/` Phaser scenes (`TitleScene`);
-  `src/ui/layout.ts` screen units and safe areas (`#safe-probe` in `index.html`); `src/theme.ts` colours and font.
-  `src/main.ts` renders at devicePixelRatio, rebuilds scenes on resize, exposes `window.__game` for browser checks,
-  and registers the service worker in production builds only.
-- Web app: `scripts/lib/webapp.ts` (Vite plugin, `enforce: 'post'`) emits `manifest.webmanifest`, the icons and `sw.js`
-  into every build. The service worker precaches every built file, is network-first (4 s timeout) for page loads and
-  cache-first for hashed assets, and deletes old `hex-*` caches. Icons are rendered from `assets/icon.svg` (a
-  placeholder) with `sharp` (`scripts/lib/icons.ts`); nothing generated is committed. Portrait only (manifest).
+- TypeScript, [Phaser 4](https://phaser.io), Vite, Vitest, tsx; Playwright for the e2e checks. Node 24 (`.nvmrc`).
+  Every dependency is pinned exactly (`.npmrc`: `save-exact=true`); `playwright` must stay an exact dev dependency.
+- `@capacitor/core`, `preferences`, `haptics` and `status-bar` are dependencies already: `src/game/platform.ts` and
+  `save.ts` use their web fallbacks (localStorage, `navigator.vibrate`). Not here yet, on purpose: the Capacitor
+  `android/` and `ios/` projects, the app id, icon/splash scripts, keystore and `.github/workflows`. They come in a
+  later pull request with the GitHub copy.
+- No image or audio files committed: everything is drawn with Phaser Graphics (`src/game/draw.ts`), sounds are
+  synthesised with WebAudio (`src/game/audio.ts`), and the web-app icons are rasterised at build time
+  (`scripts/lib/iconart.ts`). Renders at devicePixelRatio, portrait only, respects safe-area insets.
+- Web app: `scripts/lib/webapp.ts` (Vite plugin) emits the manifest, icons and `sw.js` into every build and puts
+  `GAME_NAME` into index.html. `src/main.ts` registers the service worker only in production browser builds (never
+  native); network-first for page loads (4 s timeout), cache-first for hashed assets, old `hex-*` caches deleted.
+- iOS Home Screen web apps report `vibrate` in navigator but leave it undefined: `buzz()` in `platform.ts` checks it
+  is a function and swallows errors (`tests/platform.test.ts`, carried over from Blockers).
 - Commands:
-  - `npm ci`: install exactly what `package-lock.json` says (no browsers).
-  - `npm run dev`: dev server on the network (no service worker in dev).
-  - `npx tsc --noEmit`: typecheck.
-  - `npm test`: unit tests (Vitest).
+  - `npm ci`: install exactly what `package-lock.json` says (downloads no browsers).
+  - `npm run dev`: dev server on the network (no service worker in dev). `?level=basics-03` opens a level directly;
+    `?debug` (or 5 quick taps in the top-left corner) opens the diagnostics panel.
+  - `npx tsc --noEmit`: typecheck. `npm test`: unit tests (Vitest, about 5 s).
   - `npm run build`: typecheck, then the production build into `dist/`.
-  - `npx playwright install --only-shell chromium`: once, the browser for the e2e check.
-  - `node e2e/webapp.cjs` (after `npm run build`): serves `dist/` under `/hexaggerate/` and checks Chrome reports no
-    installability errors, the service worker controls the page after a reload, and offline the game boots and shows
-    the title screen. Uses `/opt/pw-browsers/chromium` instead when that exists.
+  - `npx playwright install --only-shell chromium`: once, the browser for the e2e checks (`PLAYWRIGHT_BROWSERS_PATH`
+    is respected). The e2e scripts use `PW_CHROMIUM` or `/opt/pw-browsers/chromium` instead when set/present.
+  - `npm run e2e`: build, then `e2e/play.ts` (every level's solution with real touch drags at Pixel 7 size: a win at
+    par with 3 stars), `e2e/flows.ts` (undo, restart, snap-back, tap to place, a loss) and `node e2e/webapp.cjs`
+    (installable, service worker, offline). About 3 minutes. `npx tsx e2e/play.ts basics-02 --shots` runs one level
+    and saves screenshots to `e2e/shots/` (gitignored).
+  - `npm run levels`: per level, the solver's par and effort, and random/greedy bot wins out of 200 (not asserted).
 
 ## Workflow
 - Work on a branch; changes reach `main` through a pull request the owner merges in Forgejo.
 - Keep `main` releasable. Don't change finished, user-visible behaviour without saying so in the PR.
+- **Never change a shipped level's id**: saves are keyed by it. Changing a level's layout changes its par: re-run
+  `npm run levels`, update `par` in `src/levels/index.ts` and `PARS` in `tests/levels.test.ts`, and re-run the e2e.
+
+## Game rules (pure TS in `src/core`, no Phaser)
+- **Board:** pointy-top hexes in axial coordinates (q, r), r growing downwards. A level's board is every cell within
+  `radius` of the centre, minus `blocked` cells. Each cell is blocked, empty, or holds a stack.
+- **Stacks:** colour ids bottom to top, written as letters in level data (`OSGYBVP`: orange, sky blue, green,
+  yellow, blue, vermillion, purple). The **top run** is the unbroken run of the top colour.
+- **Tray:** 3 slots, dealt in order from the level's fixed queue; the next 3 are dealt only when all 3 are used
+  (fewer at the end). The next tray is shown as a small preview.
+- **Move:** place one tray stack on an empty cell. Placed stacks never move by hand.
+- **Resolve** (`resolve()` in `engine.ts`, the one place the rule lives): worklist = [placed cell]; take the first
+  cell X (skip if empty), c = its top colour; for each neighbour N in the fixed order E, SE, SW, W, NW, NE whose top
+  is c, pour N's whole top run onto X and append N to the worklist (unless already on it); then if X's top run is 10
+  or more, burst it (count the tiles per colour) and append X again; repeat. Every event lowers the board's number of
+  runs, so resolve always ends (property-tested). The engine returns the new state plus pour/burst events; the scene
+  only animates events.
+- **Goals:** clear N tiles in total and/or N of given colours (only burst tiles count). **Win** as soon as the goal
+  is met after a resolve (win beats lose). **Lose** when the tray has stacks but no empty cell is left, or when the
+  queue and tray are used up first.
+- **Par and stars:** par = fewest placements to win, proved by the solver. 3 stars at or under par, 2 within par +
+  20% (at least +2), otherwise 1; using undo costs 1 star (minimum 1). Undo takes back one placement with its whole
+  cascade; restart clears the undo penalty.
+- **Unlocking and saves:** a level opens once the one before it is cleared. Save version 1, key
+  `hexaggerate.save.v1`, keyed by level id: best stars and fewest placements, sound, haptics, tips seen.
+
+## Key code
+- `src/core/hex.ts`: axial maths (directions, distance, board cells, pixel conversions).
+- `src/core/engine.ts`: compile, tray dealing, `resolve`, `place`, `status`, `legalMoves`.
+- `src/core/solver.ts`: exact IDA* with an admissible tile-supply bound (per k more placements, the best choice of
+  stacks allowed by the arrival order; colours under 10 tiles can't clear), a Zobrist transposition table, symmetric
+  tray slots tried once, last-ply pruning, move ordering, and a node budget. Cross-checked against brute force.
+  **Its limit:** the bound ignores where stacks go, so it proves par quickly only when par is close to the bound
+  (tight tile supply). Loose levels (lots of spare tiles, par far above the bound) can exceed any budget; design
+  levels with `npm run levels` and keep each under about a second.
+- `src/core/players.ts`: random and greedy bots for the level report. `src/core/session.ts`: undo and stars.
+- `src/levels/index.ts`: the levels as TypeScript data, with name and one-line tip.
+- `src/game/scenes`: `MenuScene`, `LevelSelectScene`, `PlayScene` (drag a tray stack onto a cell with a highlighted
+  target, or tap a stack then a cell; snap-back on a bad drop; input locked while events play; HUD, win/lose panels).
+  `src/game/feel.ts` holds every animation timing as a named constant.
+- `src/game/draw.ts`: hexagonal prism tiles (lighter top face, colour symbol on the top tile), stacks (compressed
+  with a count above 12 tiles), sockets, stone pillars, icons. `palette.ts`: Okabe–Ito-based colours, each with a
+  symbol.
+- `src/game/debug.ts`: on-device diagnostics panel (DOM): loop, tweens, drag, tray, errors. `?debug` or 5 quick taps
+  in the top-left corner; tap the panel to close; never persisted.
+- Test hook: `window.__hex` = `{ game, play }`; `play.info()`, `slotPoint`, `dropPoint`, `cellPoint`, `closeOverlay`
+  are what the e2e scripts drive.
 
 ## Lab sessions (the home lab's dev VM)
 

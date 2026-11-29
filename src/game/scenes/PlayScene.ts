@@ -1,0 +1,743 @@
+/**
+ * Playing one level. The rules live in src/core (Session); this scene draws the board,
+ * takes input (drag a tray stack onto a cell, or tap a stack then a cell), and animates the
+ * events the engine returns, in order. Input is locked while events play.
+ */
+import Phaser from 'phaser';
+import { cellKey, formatStack, hasEmptyCell, nextTray, remaining } from '../../core/engine';
+import { fromPixel, toPixel } from '../../core/hex';
+import { Session } from '../../core/session';
+import type { GameEvent, LevelDef, Move } from '../../core/types';
+import { LEVELS, levelById } from '../../levels';
+import { sfx, unlockAudio } from '../audio';
+import { MAX_DRAWN, TILT, drawCell, drawChip, drawStack, drawStar, drawStone, drawTile, hexPoints, stackStep } from '../draw';
+import { FEEL } from '../feel';
+import { TILE_COLORS, UI, hex } from '../palette';
+import { haptic } from '../platform';
+import { markTipSeen, recordClear, save } from '../save';
+import { type Button, type Layout, background, button, layout, modal, panelOf, text } from '../ui';
+
+type Rect = [number, number, number, number];
+
+interface Drag {
+  slot: number;
+  /** Where the finger went down (canvas px). */
+  x0: number;
+  y0: number;
+  /** A real drag (moved past DRAG_START_PX), not a tap. */
+  moving: boolean;
+  /** The cell under the floating stack, or -1. */
+  target: number;
+}
+
+export class PlayScene extends Phaser.Scene {
+  level!: LevelDef;
+  session!: Session;
+  private L!: Layout;
+  /** Board geometry: hex corner radius of a cell, tile radius, board centre (canvas px). */
+  private size = 0;
+  private tileR = 0;
+  private ox = 0;
+  private oy = 0;
+  private index = new Map<string, number>();
+  /** What is drawn on each cell right now (lags the session's state while events play). */
+  private display: number[][] = [];
+  private views: Phaser.GameObjects.Graphics[] = [];
+  private counts: (Phaser.GameObjects.Text | null)[] = [];
+  private hot!: Phaser.GameObjects.Graphics;
+  /** Tray: slot centres (stack base) and their views. */
+  private slots: { x: number; y: number; r: number; g: Phaser.GameObjects.Graphics }[] = [];
+  private trayRing!: Phaser.GameObjects.Graphics;
+  private preview!: Phaser.GameObjects.Graphics;
+  private ghost: Phaser.GameObjects.Graphics | null = null;
+  /** Set while events play; input is locked. */
+  busy = 0;
+  /** Which panel is open: 'intro', 'win', 'lose', or null. */
+  overlay: string | null = null;
+  private overlayC: Phaser.GameObjects.Container | null = null;
+  private panelButtons: Record<string, Button> = {};
+  selected = -1;
+  drag: Drag | null = null;
+  private hud!: { moves: Phaser.GameObjects.Text; par: Phaser.GameObjects.Text; goal: Phaser.GameObjects.Graphics; goalTexts: Phaser.GameObjects.Text[] };
+  private buttons: Record<string, Button> = {};
+  /** Bumped on undo/restart so a running animation stops touching the board. */
+  private gen = 0;
+
+  constructor() {
+    super('play');
+  }
+
+  create(data: { id?: string; session?: Session }) {
+    this.level = levelById(data?.id ?? '') ?? LEVELS[0];
+    this.session = data?.session && data.session.level.id === this.level.id ? data.session : new Session(this.level);
+    this.busy = 0;
+    this.overlay = null;
+    this.overlayC = null;
+    this.selected = -1;
+    this.drag = null;
+    this.ghost = null;
+    this.L = layout(this);
+    background(this);
+    this.buildHud();
+    this.buildBoard();
+    this.buildTray();
+    this.syncAll();
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => this.onDown(p));
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => this.onMove(p));
+    this.input.on('pointerup', (p: Phaser.Input.Pointer) => this.onUp(p));
+    const onRelayout = () => this.scene.restart({ id: this.level.id, session: this.session });
+    this.game.events.on('relayout', onRelayout);
+    this.events.once('shutdown', () => this.game.events.off('relayout', onRelayout));
+    // the test/debug hook
+    const w = window as unknown as { __hex?: Record<string, unknown> };
+    w.__hex = { ...(w.__hex ?? {}), play: this.hook() };
+    if (!data?.session && !save().tipsSeen.includes(this.level.id)) this.showIntro();
+    else if (this.session.status !== 'playing') this.time.delayedCall(10, () => this.showEnd());
+  }
+
+  // ---------------------------------------------------------------- layout and drawing
+
+  private buildHud() {
+    const { L } = this;
+    const u = L.u;
+    const top = L.y;
+    const barH = 56 * u;
+    this.buttons.back = button(this, L.x + 32 * u, top + barH / 2, 44 * u, 44 * u, { icon: 'back' }, () => this.scene.start('levels'));
+    const idx = LEVELS.indexOf(this.level) + 1;
+    text(this, L.x + L.w / 2, top + barH * 0.36, this.level.name, 20 * u);
+    text(this, L.x + L.w / 2, top + barH * 0.78, `Level ${idx}`, 12 * u, UI.textDim, { bold: false });
+    const moves = text(this, L.x + L.w - 16 * u, top + barH * 0.36, '', 20 * u, UI.text, { origin: [1, 0.5] });
+    const par = text(this, L.x + L.w - 16 * u, top + barH * 0.78, `par ${this.level.par}`, 12 * u, UI.textDim, { origin: [1, 0.5], bold: false });
+    const goal = this.add.graphics();
+    this.hud = { moves, par, goal, goalTexts: [] };
+    // tip line under the goal
+    text(this, L.x + L.w / 2, top + barH + 58 * u, this.level.tip, 12 * u, UI.textDim, { bold: false, wrap: L.w - 40 * u });
+  }
+
+  /** Goal entries: total tiles and/or tiles of a colour, each with a progress bar. */
+  private goalItems(cleared: number[]): { color: number; need: number; got: number }[] {
+    const c = this.session.c;
+    const items: { color: number; need: number; got: number }[] = [];
+    if (c.goalTotal) items.push({ color: -1, need: c.goalTotal, got: Math.min(c.goalTotal, cleared.reduce((a, b) => a + b, 0)) });
+    c.goalColors.forEach((n, col) => n > 0 && items.push({ color: col, need: n, got: Math.min(n, cleared[col]) }));
+    return items;
+  }
+
+  /** The goal bars, for the given cleared counts (during a move: as of the last burst shown). */
+  private drawGoal(cleared = this.session.state.cleared) {
+    const { L } = this;
+    const u = L.u;
+    const g = this.hud.goal;
+    g.clear();
+    for (const t of this.hud.goalTexts) t.destroy();
+    this.hud.goalTexts = [];
+    const items = this.goalItems(cleared);
+    const y = L.y + 56 * u + 20 * u;
+    const w = Math.min(L.w - 32 * u, 380 * u);
+    const each = w / items.length;
+    items.forEach((it, i) => {
+      const x0 = L.x + (L.w - w) / 2 + i * each;
+      const ix = x0 + 14 * u;
+      if (it.color >= 0) drawChip(g, it.color, ix, y, 11 * u);
+      else {
+        // "any colour": three little chips
+        drawChip(g, 0, ix - 6 * u, y + 3 * u, 7 * u);
+        drawChip(g, 1, ix + 6 * u, y + 3 * u, 7 * u);
+        drawChip(g, 3, ix, y - 6 * u, 7 * u);
+      }
+      const bx = x0 + 32 * u;
+      const bw = each - 32 * u - 66 * u;
+      g.fillStyle(UI.frameDark, 1);
+      g.fillRoundedRect(bx, y - 6 * u, bw, 12 * u, 6 * u);
+      const frac = it.got / it.need;
+      const col = it.color >= 0 ? TILE_COLORS[it.color].base : UI.good;
+      if (frac > 0) {
+        g.fillStyle(col, 1);
+        g.fillRoundedRect(bx, y - 6 * u, Math.max(12 * u, bw * frac), 12 * u, 6 * u);
+      }
+      const label = `${it.got}/${it.need}`;
+      this.hud.goalTexts.push(text(this, bx + bw + 8 * u, y, label, 15 * u, frac >= 1 ? UI.good : UI.text, { origin: [0, 0.5] }));
+    });
+  }
+
+  private buildBoard() {
+    const { L } = this;
+    const u = L.u;
+    const c = this.session.c;
+    const R = this.level.radius;
+    const boardTop = L.y + 56 * u + 84 * u;
+    const trayH = 200 * u;
+    const boardBottom = L.y + L.h - trayH;
+    const availW = L.w * 0.96;
+    const availH = boardBottom - boardTop;
+    const head = 1.8; // headroom above the top row for stacks, in cell sizes
+    this.size = Math.min(availW / ((2 * R + 1) * Math.sqrt(3)), availH / ((3 * R + 2) * TILT + head));
+    this.tileR = this.size * 0.9;
+    const boardH = ((3 * R + 2) * TILT + head) * this.size;
+    this.ox = L.x + L.w / 2;
+    this.oy = boardTop + (availH - boardH) / 2 + head * this.size + (1.5 * R + 1) * this.size * TILT;
+    this.index.clear();
+    c.cells.forEach((a, i) => this.index.set(cellKey(a.q, a.r), i));
+    // static board: sockets and stone pillars, drawn back to front
+    const order = c.cells.map((_, i) => i).sort((a, b) => this.cellXY(a).y - this.cellXY(b).y);
+    const base = this.add.graphics().setDepth(1);
+    for (const i of order) {
+      const p = this.cellXY(i);
+      if (!c.blocked[i]) drawCell(base, p.x, p.y, this.size);
+    }
+    this.hot = this.add.graphics().setDepth(2);
+    this.views = [];
+    this.counts = [];
+    for (let i = 0; i < c.cells.length; i++) {
+      const p = this.cellXY(i);
+      // lower rows draw over higher ones (their stacks stand in front)
+      const g = this.add.graphics().setDepth(10 + p.y / 10000);
+      if (c.blocked[i]) drawStone(g, p.x, p.y, this.size * 0.98);
+      this.views.push(g);
+      this.counts.push(null);
+    }
+  }
+
+  private buildTray() {
+    const { L } = this;
+    const u = L.u;
+    const r = Math.min(this.tileR * 1.05, (L.w / 3) * 0.3, 44 * u);
+    const y = L.y + L.h - 112 * u;
+    this.trayRing = this.add.graphics().setDepth(5);
+    this.slots = [0, 1, 2].map((k) => ({ x: L.x + (L.w * (k + 0.5)) / 3, y, r, g: this.add.graphics().setDepth(20) }));
+    // bottom row: undo, next-tray preview, restart
+    const by = L.y + L.h - 34 * u;
+    this.buttons.undo = button(this, L.x + 44 * u, by, 64 * u, 52 * u, { icon: 'undo' }, () => this.undo());
+    this.buttons.restart = button(this, L.x + L.w - 44 * u, by, 64 * u, 52 * u, { icon: 'restart' }, () => this.restart());
+    this.preview = this.add.graphics().setDepth(5);
+    text(this, L.x + L.w / 2, by - 24 * u, 'next', 11 * u, UI.textDim, { bold: false });
+  }
+
+  /** Centre of cell i (canvas px). */
+  private cellXY(i: number) {
+    const p = toPixel(this.session.c.cells[i], this.size);
+    return { x: this.ox + p.x, y: this.oy + p.y * TILT };
+  }
+
+  /** The cell under a point (canvas px), or -1. */
+  private cellAt(x: number, y: number): number {
+    const a = fromPixel({ x: x - this.ox, y: (y - this.oy) / TILT }, this.size);
+    return this.index.get(cellKey(a.q, a.r)) ?? -1;
+  }
+
+  /** Top face of the top tile of cell i's drawn stack (canvas px). */
+  private topXY(i: number, n = this.display[i].length) {
+    const p = this.cellXY(i);
+    return { x: p.x, y: p.y - Math.max(0, n - 1) * stackStep(n, this.tileR) };
+  }
+
+  private drawCellStack(i: number) {
+    const g = this.views[i];
+    if (this.session.c.blocked[i]) return;
+    g.clear();
+    const st = this.display[i];
+    const p = this.cellXY(i);
+    if (st.length) drawStack(g, st, p.x, p.y, this.tileR);
+    this.counts[i]?.destroy();
+    this.counts[i] = null;
+    if (st.length > MAX_DRAWN) {
+      const t = this.topXY(i);
+      this.counts[i] = text(this, t.x, t.y - this.tileR * 0.05, String(st.length), this.tileR * 0.55, 0x10132a)
+        .setDepth(g.depth + 0.001)
+        .setStroke(hex(0xffffff), this.L.u * 3);
+    }
+  }
+
+  private drawTray() {
+    const s = this.session.state;
+    const q = this.session.c.queue;
+    this.trayRing.clear();
+    this.slots.forEach((sl, k) => {
+      sl.g.clear();
+      sl.g.setPosition(0, 0).setAlpha(1);
+      // slot socket
+      this.trayRing.fillStyle(this.selected === k ? UI.cellHot : UI.frameDark, this.selected === k ? 0.55 : 0.6);
+      this.trayRing.fillPoints(hexPoints(sl.x, sl.y + sl.r * 0.1, sl.r * 1.25), true);
+      const t = s.tray[k];
+      if (t >= 0 && !(this.drag?.moving && this.drag.slot === k)) drawStack(sl.g, q[t], sl.x, sl.y, sl.r);
+    });
+    // next tray preview
+    this.preview.clear();
+    const { L } = this;
+    const u = L.u;
+    const nx = nextTray(this.session.c, s);
+    const pr = 9 * u;
+    nx.forEach((qi, i) => {
+      const x = L.x + L.w / 2 + (i - (nx.length - 1) / 2) * 34 * u;
+      drawStack(this.preview, q[qi], x, L.y + L.h - 26 * u, pr);
+    });
+    if (!nx.length) this.preview.fillStyle(UI.textDim, 0.4).fillRect(L.x + L.w / 2 - 12 * u, L.y + L.h - 27 * u, 24 * u, 2 * u);
+  }
+
+  private drawHot() {
+    this.hot.clear();
+    const s = this.session.state;
+    const c = this.session.c;
+    const target = this.drag?.moving ? this.drag.target : -1;
+    if (target >= 0) {
+      const p = this.cellXY(target);
+      drawCell(this.hot, p.x, p.y, this.size, 1);
+    } else if (this.selected >= 0) {
+      // tap mode: show every cell the selected stack can go to
+      for (let i = 0; i < c.cells.length; i++) {
+        if (c.blocked[i] || s.stacks[i].length) continue;
+        const p = this.cellXY(i);
+        drawCell(this.hot, p.x, p.y, this.size, 0.45);
+      }
+    }
+  }
+
+  private updateHud(cleared = this.session.state.cleared) {
+    this.hud.moves.setText(String(this.session.placements));
+    this.hud.moves.setColor(hex(this.session.placements > this.level.par ? UI.accent : UI.text));
+    this.drawGoal(cleared);
+    this.buttons.undo.setEnabled(this.session.history.length > 0);
+  }
+
+  /** Redraw everything from the session's current state. */
+  private syncAll() {
+    this.display = this.session.state.stacks.map((st) => st.slice());
+    for (let i = 0; i < this.display.length; i++) this.drawCellStack(i);
+    this.drawTray();
+    this.drawHot();
+    this.updateHud();
+  }
+
+  // ---------------------------------------------------------------- input
+
+  private locked() {
+    return this.busy > 0 || this.overlay !== null || this.session.status !== 'playing';
+  }
+
+  private slotAt(x: number, y: number): number {
+    const s = this.session.state;
+    for (let k = 0; k < this.slots.length; k++) {
+      const sl = this.slots[k];
+      if (s.tray[k] < 0) continue;
+      const dx = x - sl.x;
+      const dy = y - (sl.y - sl.r * 0.3);
+      if (Math.abs(dx) < this.L.w / 6 && Math.abs(dy) < sl.r * 1.8) return k;
+    }
+    return -1;
+  }
+
+  private canDrop(cell: number) {
+    return cell >= 0 && !this.session.c.blocked[cell] && !this.session.state.stacks[cell].length;
+  }
+
+  private onDown(p: Phaser.Input.Pointer) {
+    unlockAudio();
+    if (this.locked()) return;
+    const k = this.slotAt(p.x, p.y);
+    if (k >= 0) {
+      this.drag = { slot: k, x0: p.x, y0: p.y, moving: false, target: -1 };
+      return;
+    }
+    // tap mode: a selected stack, then a cell
+    if (this.selected >= 0) {
+      const cell = this.cellAt(p.x, p.y);
+      if (this.canDrop(cell)) {
+        const slot = this.selected;
+        this.selected = -1;
+        void this.placeAt({ slot, cell }, null);
+      } else {
+        this.selected = -1;
+        this.drawTray();
+        this.drawHot();
+      }
+    }
+  }
+
+  private onMove(p: Phaser.Input.Pointer) {
+    const d = this.drag;
+    if (!d || !p.isDown) return;
+    const u = this.L.u;
+    if (!d.moving) {
+      if (Math.hypot(p.x - d.x0, p.y - d.y0) < FEEL.DRAG_START_PX * u) return;
+      d.moving = true;
+      this.selected = -1;
+      sfx.pick();
+      haptic.light();
+      this.ghost = this.add.graphics().setDepth(900);
+      const st = this.session.c.queue[this.session.state.tray[d.slot]];
+      drawStack(this.ghost, st, 0, 0, this.tileR);
+      this.drawTray();
+    }
+    // the stack floats above the finger so it stays visible
+    const gx = p.x;
+    const gy = p.y - this.tileR * FEEL.DRAG_LIFT;
+    this.ghost!.setPosition(gx, gy);
+    const cell = this.cellAt(gx, gy);
+    const target = this.canDrop(cell) ? cell : -1;
+    if (target !== d.target) {
+      d.target = target;
+      if (target >= 0) haptic.tick();
+      this.drawHot();
+    }
+  }
+
+  private onUp(p: Phaser.Input.Pointer) {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    if (!d.moving) {
+      // a tap on a tray stack selects it (tap again to drop the selection)
+      if (this.slotAt(p.x, p.y) === d.slot) {
+        this.selected = this.selected === d.slot ? -1 : d.slot;
+        if (this.selected >= 0) sfx.pick();
+      }
+      this.drawTray();
+      this.drawHot();
+      return;
+    }
+    const ghost = this.ghost!;
+    this.ghost = null;
+    if (d.target >= 0) {
+      void this.placeAt({ slot: d.slot, cell: d.target }, ghost);
+      return;
+    }
+    // can't go there: fly back to the tray
+    sfx.bump();
+    haptic.warn();
+    const sl = this.slots[d.slot];
+    this.busy++;
+    this.tweens.add({
+      targets: ghost,
+      x: sl.x,
+      y: sl.y,
+      duration: FEEL.SNAP_BACK_MS,
+      ease: 'Cubic.easeOut',
+      onComplete: () => {
+        ghost.destroy();
+        this.busy--;
+        this.drawTray();
+        this.drawHot();
+      },
+    });
+    this.drawHot();
+  }
+
+  // ---------------------------------------------------------------- moves and animation
+
+  private wait(ms: number) {
+    return new Promise<void>((res) => this.time.delayedCall(ms, () => res()));
+  }
+
+  private tween(cfg: Phaser.Types.Tweens.TweenBuilderConfig) {
+    return new Promise<void>((res) => this.tweens.add({ ...cfg, onComplete: () => res() }));
+  }
+
+  /** Place a tray stack and play its events. `ghost` is the dragged stack, if any. */
+  private async placeAt(m: Move, ghost: Phaser.GameObjects.Graphics | null) {
+    const queueIndex = this.session.state.tray[m.slot];
+    const stack = this.session.c.queue[queueIndex];
+    const events = this.session.play(m);
+    if (!events) {
+      ghost?.destroy();
+      this.drawTray();
+      return;
+    }
+    const gen = ++this.gen;
+    this.busy++;
+    // the stack glides onto its cell
+    const sl = this.slots[m.slot];
+    const g = ghost ?? this.add.graphics().setDepth(900);
+    if (!ghost) {
+      drawStack(g, stack, 0, 0, this.tileR);
+      g.setPosition(sl.x, sl.y);
+    }
+    this.slots[m.slot].g.clear();
+    this.drawHot();
+    const to = this.cellXY(m.cell);
+    await this.tween({ targets: g, x: to.x, y: to.y, duration: FEEL.PLACE_MS, ease: 'Cubic.easeOut' });
+    g.destroy();
+    if (gen !== this.gen) return;
+    this.display[m.cell] = stack.slice();
+    this.drawCellStack(m.cell);
+    sfx.drop();
+    haptic.light();
+    this.shownCleared = this.session.history[this.session.history.length - 1].before.cleared.slice();
+    this.updateHud(this.shownCleared);
+    await this.wait(FEEL.SETTLE_MS);
+    for (const e of events) {
+      if (gen !== this.gen) return;
+      await this.playEvent(e, gen);
+      await this.wait(FEEL.EVENT_GAP_MS);
+    }
+    if (gen !== this.gen) return;
+    // the board must now match the rules exactly
+    this.syncAll();
+    this.busy--;
+    if (this.session.status !== 'playing') {
+      this.busy++;
+      await this.wait(FEEL.END_DELAY_MS);
+      this.busy--;
+      if (gen === this.gen) this.showEnd();
+    }
+  }
+
+  private async playEvent(e: GameEvent, gen: number) {
+    if (e.type === 'pour') {
+      const from = this.display[e.from];
+      const to = this.display[e.to];
+      const toLen = to.length;
+      const fromLen = from.length;
+      const hops: Promise<void>[] = [];
+      for (let k = 0; k < e.count; k++) {
+        hops.push(
+          (async () => {
+            await this.wait(k * FEEL.HOP_GAP_MS);
+            if (gen !== this.gen) return;
+            const start = this.topXY(e.from, fromLen - k);
+            from.pop();
+            this.drawCellStack(e.from);
+            const end = this.topXY(e.to, toLen + k + 1);
+            const fly = this.add.graphics().setDepth(950);
+            drawTile(fly, e.color, 0, 0, this.tileR, undefined, true);
+            fly.setPosition(start.x, start.y);
+            sfx.hop(k);
+            const arc = this.tileR * FEEL.HOP_ARC + Math.abs(end.y - start.y) * 0.3;
+            await this.tween({
+              targets: { t: 0 },
+              t: 1,
+              duration: FEEL.HOP_MS,
+              ease: 'Sine.easeInOut',
+              onUpdate: (tw) => {
+                const t = tw.getValue() ?? 0;
+                fly.setPosition(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t - Math.sin(Math.PI * t) * arc);
+              },
+            });
+            fly.destroy();
+            if (gen !== this.gen) return;
+            to.push(e.color);
+            this.drawCellStack(e.to);
+          })(),
+        );
+      }
+      await Promise.all(hops);
+      return;
+    }
+    // burst
+    const st = this.display[e.cell];
+    const n = st.length;
+    const top = this.topXY(e.cell, n);
+    const removed = st.splice(n - e.count, e.count);
+    this.drawCellStack(e.cell);
+    // the burst run swells and fades where it stood
+    const col = this.add.graphics().setDepth(940);
+    const base = this.cellXY(e.cell);
+    const step = stackStep(n, this.tileR);
+    removed.forEach((c, i) => drawTile(col, c, 0, -(n - e.count + i) * step, this.tileR, step / this.tileR + 0.02, i === removed.length - 1));
+    col.setPosition(base.x, base.y);
+    sfx.burst(e.count);
+    haptic.heavy();
+    this.particles(top.x, top.y, e.color);
+    const label = text(this, top.x, top.y - this.tileR, `+${e.count}`, 22 * this.L.u, TILE_COLORS[e.color].light).setDepth(960);
+    this.tweens.add({ targets: label, y: label.y - 40 * this.L.u, alpha: 0, duration: FEEL.BURST_MS * 2.2, ease: 'Cubic.easeOut', onComplete: () => label.destroy() });
+    // goal progress counts up with the burst
+    this.shownCleared[e.color] += e.count;
+    this.drawGoal(this.shownCleared);
+    await this.tween({ targets: col, scaleX: 1.35, scaleY: 1.35, alpha: 0, duration: FEEL.BURST_MS, ease: 'Cubic.easeOut' });
+    col.destroy();
+  }
+
+  /** Cleared counts as of the last burst animated (the HUD lags the rules while events play). */
+  private shownCleared: number[] = [];
+
+  private particles(x: number, y: number, color: number) {
+    const c = TILE_COLORS[color];
+    const u = this.L.u;
+    const ring = this.add.graphics().setDepth(945);
+    ring.lineStyle(4 * u, c.light, 1);
+    ring.strokeEllipse(0, 0, this.tileR * 2, this.tileR * 2 * TILT);
+    ring.setPosition(x, y);
+    this.tweens.add({ targets: ring, scaleX: 2.4, scaleY: 2.4, alpha: 0, duration: FEEL.BURST_MS, ease: 'Cubic.easeOut', onComplete: () => ring.destroy() });
+    for (let i = 0; i < FEEL.BURST_PARTICLES; i++) {
+      const g = this.add.graphics().setDepth(946);
+      const r = this.tileR * (0.12 + Math.random() * 0.14);
+      g.fillStyle(i % 3 ? c.light : c.base, 1);
+      g.fillPoints(hexPoints(0, 0, r), true);
+      g.setPosition(x, y);
+      const a = (i / FEEL.BURST_PARTICLES) * Math.PI * 2 + Math.random() * 0.4;
+      const dist = this.tileR * (1.4 + Math.random() * 1.6);
+      this.tweens.add({
+        targets: g,
+        x: x + Math.cos(a) * dist,
+        y: y + Math.sin(a) * dist * TILT - this.tileR * 0.6,
+        angle: Phaser.Math.Between(-180, 180),
+        alpha: 0,
+        duration: FEEL.BURST_MS * (1 + Math.random() * 0.6),
+        ease: 'Cubic.easeOut',
+        onComplete: () => g.destroy(),
+      });
+    }
+  }
+
+  undo() {
+    if (this.busy || !this.session.history.length) return;
+    if (this.overlay && this.overlay !== 'lose') return;
+    this.closeOverlay();
+    this.gen++;
+    this.session.undo();
+    sfx.undo();
+    this.selected = -1;
+    this.syncAll();
+    this.cameras.main.flash(FEEL.UNDO_MS, 40, 46, 90);
+  }
+
+  restart() {
+    if (this.busy) return;
+    this.closeOverlay();
+    this.gen++;
+    this.session.restart();
+    this.selected = -1;
+    this.syncAll();
+  }
+
+  // ---------------------------------------------------------------- panels
+
+  private goalLine(): string {
+    const c = this.session.c;
+    const parts: string[] = [];
+    if (c.goalTotal) parts.push(`${c.goalTotal} tiles`);
+    c.goalColors.forEach((n, col) => n > 0 && parts.push(`${n} ${TILE_COLORS[col].name}`));
+    return `Clear ${parts.join(' and ')}`;
+  }
+
+  private showIntro() {
+    const { L } = this;
+    const u = L.u;
+    const w = Math.min(L.w - 40 * u, 340 * u);
+    const h = 300 * u;
+    const m = modal(this, L, w, h);
+    const p = panelOf(m);
+    p.add(text(this, 0, -h / 2 + 40 * u, this.level.name, 24 * u, UI.accent));
+    p.add(text(this, 0, -h / 2 + 78 * u, this.goalLine(), 17 * u));
+    p.add(text(this, 0, -h / 2 + 104 * u, `in ${this.level.par} placements for 3 stars`, 13 * u, UI.textDim, { bold: false }));
+    p.add(text(this, 0, -h / 2 + 128 * u, this.level.tip, 14 * u, UI.text, { bold: false, wrap: w - 40 * u, origin: [0.5, 0] }));
+    const play = button(this, 0, h / 2 - 42 * u, 150 * u, 52 * u, { icon: 'play', label: 'Play', fill: 0x2f9e6b, fillLight: 0x46c48a }, () =>
+      this.closeOverlay(),
+    );
+    p.add(play);
+    this.panelButtons = { play };
+    this.overlay = 'intro';
+    this.overlayC = m;
+  }
+
+  closeOverlay() {
+    if (this.overlay === 'intro') markTipSeen(this.level.id);
+    this.overlayC?.destroy();
+    this.overlayC = null;
+    this.overlay = null;
+    this.panelButtons = {};
+  }
+
+  private showEnd() {
+    if (this.overlay) return;
+    const won = this.session.status === 'won';
+    const { L } = this;
+    const u = L.u;
+    const w = Math.min(L.w - 40 * u, 340 * u);
+    const h = 300 * u;
+    const m = modal(this, L, w, h);
+    const p = panelOf(m);
+    const next = LEVELS[LEVELS.indexOf(this.level) + 1];
+    const bw = (w - 60 * u) / 3;
+    const by = h / 2 - 44 * u;
+    if (won) {
+      const stars = this.session.stars();
+      recordClear(this.level.id, stars, this.session.placements);
+      sfx.win();
+      haptic.success();
+      p.add(text(this, 0, -h / 2 + 40 * u, 'Cleared!', 28 * u, UI.accent));
+      for (let i = 0; i < 3; i++) {
+        const sg = this.add.graphics();
+        drawStar(sg, 0, 0, 26 * u, i < stars);
+        sg.setPosition((i - 1) * 64 * u, -h / 2 + 100 * u).setScale(0);
+        p.add(sg);
+        this.tweens.add({ targets: sg, scale: 1, delay: 250 + i * 220, duration: 260, ease: 'Back.easeOut', onStart: () => i < stars && sfx.star(i) });
+      }
+      const pl = this.session.placements;
+      p.add(text(this, 0, -h / 2 + 150 * u, `${pl} placement${pl === 1 ? '' : 's'} · par ${this.level.par}`, 16 * u));
+      if (this.session.usedUndo) p.add(text(this, 0, -h / 2 + 176 * u, 'Undo used: one star off', 12 * u, UI.textDim, { bold: false }));
+      else if (pl > this.level.par) p.add(text(this, 0, -h / 2 + 176 * u, `Par is ${this.level.par}: can you beat it?`, 12 * u, UI.textDim, { bold: false }));
+      this.panelButtons = {
+        levels: button(this, -bw - 10 * u, by, bw, 52 * u, { icon: 'grid' }, () => this.scene.start('levels')),
+        retry: button(this, 0, by, bw, 52 * u, { icon: 'restart' }, () => this.restart()),
+      };
+      if (next)
+        this.panelButtons.next = button(this, bw + 10 * u, by, bw, 52 * u, { icon: 'next', fill: 0x2f9e6b, fillLight: 0x46c48a }, () =>
+          this.scene.start('play', { id: next.id }),
+        );
+      else this.panelButtons.next = button(this, bw + 10 * u, by, bw, 52 * u, { icon: 'home' }, () => this.scene.start('menu'));
+    } else {
+      const full = !hasEmptyCell(this.session.c, this.session.state) && this.session.state.tray.some((t) => t >= 0);
+      sfx.lose();
+      haptic.warn();
+      p.add(text(this, 0, -h / 2 + 40 * u, full ? 'No room left!' : 'Out of stacks!', 26 * u, UI.bad));
+      const rem = remaining(this.session.c, this.session.state.cleared);
+      const short = rem.total || rem.colors.reduce((a, b) => a + b, 0);
+      p.add(text(this, 0, -h / 2 + 92 * u, `${short} more tile${short === 1 ? '' : 's'} to clear`, 16 * u));
+      p.add(text(this, 0, -h / 2 + 130 * u, 'Undo the last placement, or start again.', 13 * u, UI.textDim, { bold: false, wrap: w - 40 * u }));
+      this.panelButtons = {
+        levels: button(this, -bw - 10 * u, by, bw, 52 * u, { icon: 'grid' }, () => this.scene.start('levels')),
+        undo: button(this, 0, by, bw, 52 * u, { icon: 'undo' }, () => this.undo()),
+        retry: button(this, bw + 10 * u, by, bw, 52 * u, { icon: 'restart', fill: 0x2f9e6b, fillLight: 0x46c48a }, () => this.restart()),
+      };
+    }
+    for (const b of Object.values(this.panelButtons)) p.add(b);
+    this.overlay = won ? 'win' : 'lose';
+    this.overlayC = m;
+  }
+
+  // ---------------------------------------------------------------- test/debug hook
+
+  private hook() {
+    const css = (x: number, y: number) => [x / this.L.dpr, y / this.L.dpr];
+    const rect = (b: Phaser.GameObjects.Container): Rect => {
+      const m = b.getWorldTransformMatrix();
+      return [m.tx / this.L.dpr, m.ty / this.L.dpr, b.width / this.L.dpr, b.height / this.L.dpr];
+    };
+    return {
+      info: () => ({
+        id: this.level.id,
+        index: LEVELS.indexOf(this.level) + 1,
+        placements: this.session.placements,
+        par: this.level.par,
+        status: this.session.status,
+        stars: this.session.stars(),
+        usedUndo: this.session.usedUndo,
+        busy: this.busy > 0 || !!this.drag?.moving,
+        overlay: this.overlay,
+        selected: this.selected,
+        tray: this.session.state.tray.slice(),
+        stacks: this.session.state.stacks.map(formatStack),
+        shown: this.display.map(formatStack),
+        cleared: this.session.state.cleared.slice(),
+        buttons: Object.fromEntries(Object.entries(this.buttons).map(([k, b]) => [k, rect(b)])),
+        panel: Object.fromEntries(Object.entries(this.panelButtons).map(([k, b]) => [k, rect(b)])),
+      }),
+      /** Where to put a finger to pick up tray slot k (CSS px). */
+      slotPoint: (k: number) => {
+        const sl = this.slots[k];
+        return css(sl.x, sl.y - sl.r * 0.3);
+      },
+      /** Where to lift the finger so a dragged stack lands on cell i (CSS px). */
+      dropPoint: (i: number) => {
+        const p = this.cellXY(i);
+        return css(p.x, p.y + this.tileR * FEEL.DRAG_LIFT);
+      },
+      /** Where to tap to choose cell i in tap mode (CSS px). */
+      cellPoint: (i: number) => {
+        const p = this.cellXY(i);
+        return css(p.x, p.y);
+      },
+      closeOverlay: () => this.closeOverlay(),
+    };
+  }
+}
