@@ -8,12 +8,11 @@
  * Heuristic (admissible): no tile can be cleared unless it is on the board, and a colour
  * only clears in bursts of BURST or more. With k more placements, the stacks you can have
  * placed are limited by the fixed order they arrive in (the current tray in any order, then
- * the queue TRAY at a time). For each k we bound, per colour, the most tiles of that colour
- * that could be on the board (board now + the best k stacks for that colour, chosen
- * separately per colour, which can only overestimate). A colour whose bound is under BURST
- * can't clear anything more. h = the smallest k whose bounds could cover every goal
- * requirement (at least 1 while the goal isn't met), or Infinity if even the whole queue
- * can't.
+ * the queue TRAY at a time): whole groups, plus part of the next one. For each k we try
+ * every such choice (at most 3) and count, per colour, the tiles that would then have been
+ * on the board. A colour with fewer than BURST can't clear anything more. h = the smallest k
+ * with a choice that could cover every goal requirement (at least 1 while the goal isn't
+ * met), or Infinity if even the whole queue can't.
  *
  * Pruning, all exact:
  *  - tray slots holding identical stacks are tried once;
@@ -31,6 +30,8 @@ export interface SolveOptions {
   maxNodes?: number;
   /** Don't look for solutions longer than this. */
   maxDepth?: number;
+  /** Called after each IDA* iteration with its bound and the nodes it expanded. */
+  onIteration?: (bound: number, nodes: number) => void;
 }
 
 export interface SolveResult {
@@ -113,11 +114,12 @@ export function hashState(c: Compiled, t: SolverTables, s: State): number {
 }
 
 interface SupplyTable {
-  /** best[col][k]: most tiles of colour col that k more placements can add. */
-  best: number[][];
-  /** total[k]: most tiles in total that k more placements can add. */
-  total: number[];
-  maxK: number;
+  /**
+   * options[k]: every way k more placements can be chosen, given the arrival order (the
+   * current tray in any order, then whole groups of TRAY, then part of the next group), as
+   * [tiles of colour 0, ..., tiles of colour C-1, total tiles]. At most 3 options per k.
+   */
+  options: number[][][];
 }
 
 /**
@@ -132,30 +134,43 @@ function supply(c: Compiled, t: SolverTables, s: State): SupplyTable {
   for (let k = ids.length; k < TRAY; k++) key *= 64;
   const hit = t.supply.get(key);
   if (hit) return hit;
+  const C = c.colors;
   const groups: number[][] = [s.tray.filter((q) => q >= 0)];
   for (let k = s.next; k < c.queue.length; k += TRAY) {
     const g: number[] = [];
     for (let j = k; j < Math.min(k + TRAY, c.queue.length); j++) g.push(j);
     groups.push(g);
   }
-  const bestOf = (value: (q: number) => number): number[] => {
-    const out = [0];
-    let base = 0;
-    for (const g of groups) {
-      const vals = g.map(value).sort((a, b) => b - a);
-      let run = base;
-      for (const v of vals) {
-        run += v;
-        out.push(run);
-      }
-      base = run;
+  const vec = (qs: number[], base: number[]) => {
+    const v = base.slice();
+    for (const q of qs) {
+      for (let col = 0; col < C; col++) v[col] += t.perColor[q][col];
+      v[C] += c.queue[q].length;
     }
-    return out;
+    return v;
   };
-  const best: number[][] = [];
-  for (let col = 0; col < c.colors; col++) best.push(bestOf((q) => t.perColor[q][col]));
-  const total = bestOf((q) => c.queue[q].length);
-  const table = { best, total, maxK: total.length - 1 };
+  const options: number[][][] = [[Array(C + 1).fill(0)]];
+  let prefix = Array(C + 1).fill(0);
+  for (const g of groups) {
+    // part of this group: every subset of each size (at most 3 choose 1..2)
+    for (let j = 1; j < g.length; j++) {
+      const opts: number[][] = [];
+      const pick = (from: number, chosen: number[]) => {
+        if (chosen.length === j) {
+          opts.push(vec(chosen, prefix));
+          return;
+        }
+        for (let i = from; i < g.length; i++) pick(i + 1, [...chosen, g[i]]);
+      };
+      pick(0, []);
+      options.push(opts);
+    }
+    if (g.length) {
+      prefix = vec(g, prefix);
+      options.push([prefix]);
+    }
+  }
+  const table = { options };
   t.supply.set(key, table);
   return table;
 }
@@ -165,7 +180,7 @@ export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): 
   if (goalMet(c, s.cleared)) return 0;
   const rem = remaining(c, s.cleared);
   const C = c.colors;
-  const { best, total, maxK } = supply(c, t, s);
+  const { options } = supply(c, t, s);
   const board = t.scratch;
   board.fill(0);
   let boardTotal = 0;
@@ -173,21 +188,22 @@ export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): 
     boardTotal += st.length;
     for (let i = 0; i < st.length; i++) board[st[i]]++;
   }
-  for (let k = 1; k <= maxK; k++) {
-    let ok = true;
-    let clearable = 0;
-    for (let col = 0; col < C; col++) {
-      const avail = board[col] + best[col][k];
-      // a colour clears only in bursts of BURST or more
-      const can = avail >= BURST ? avail : 0;
-      if (rem.colors[col] > 0 && can < rem.colors[col]) {
-        ok = false;
-        break;
+  for (let k = 1; k < options.length; k++) {
+    for (const v of options[k]) {
+      let ok = true;
+      let clearable = 0;
+      for (let col = 0; col < C; col++) {
+        const avail = board[col] + v[col];
+        // a colour clears only in bursts of BURST or more
+        const can = avail >= BURST ? avail : 0;
+        if (rem.colors[col] > 0 && can < rem.colors[col]) {
+          ok = false;
+          break;
+        }
+        clearable += can;
       }
-      clearable += can;
+      if (ok && Math.min(clearable, boardTotal + v[C]) >= rem.total) return k;
     }
-    if (!ok) continue;
-    if (Math.min(clearable, boardTotal + total[k]) >= rem.total) return k;
   }
   return Infinity;
 }
@@ -198,6 +214,14 @@ function canReact(c: Compiled, s: State, stack: number[], cell: number): boolean
   const col = top(stack);
   for (const n of c.nb[cell]) if (n >= 0 && s.stacks[n].length && top(s.stacks[n]) === col) return true;
   return false;
+}
+
+/** Neighbours of `cell` holding any tile of the stack's top colour (a weak hint of future merges). */
+function touching(c: Compiled, s: State, stack: number[], cell: number): number {
+  const col = top(stack);
+  let k = 0;
+  for (const n of c.nb[cell]) if (n >= 0 && s.stacks[n].includes(col)) k++;
+  return k;
 }
 
 class Budget extends Error {}
@@ -232,18 +256,22 @@ export function solve(c: Compiled, from: State = initialState(c), opts: SolveOpt
       // anything else needs at least one more placement
       min = 2;
     } else {
-      const kids: { m: Move; s: State; h: number }[] = [];
+      const kids: { m: Move; s: State; h: number; score: number }[] = [];
       for (const m of moves) {
-        const n = place(c, s, m).state;
+        const { state: n, events } = place(c, s, m);
         const st = status(c, n);
         if (st === 'won') {
           path.push(m);
           return true;
         }
         if (st === 'lost') continue;
-        kids.push({ m, s: n, h: lowerBound(c, n, t) });
+        // most promising first: clears, then merges, then next to its own colour
+        let score = 0;
+        for (const e of events) score += e.type === 'burst' ? e.count * 100 : e.count * 10;
+        if (!events.length) score += touching(c, s, c.queue[s.tray[m.slot]], m.cell);
+        kids.push({ m, s: n, h: lowerBound(c, n, t), score });
       }
-      kids.sort((a, b) => a.h - b.h);
+      kids.sort((a, b) => a.h - b.h || b.score - a.score);
       for (const k of kids) {
         if (1 + k.h > bound) {
           min = Math.min(min, 1 + k.h);
@@ -263,7 +291,9 @@ export function solve(c: Compiled, from: State = initialState(c), opts: SolveOpt
   try {
     let bound = lowerBound(c, from, t);
     while (bound !== Infinity && bound <= maxDepth) {
+      const before = nodes;
       const r = dfs(from, bound);
+      opts.onIteration?.(bound, nodes - before);
       if (r === true) return { solvable: true, moves: path.slice(), nodes };
       bound = r;
     }

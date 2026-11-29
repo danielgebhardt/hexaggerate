@@ -23,7 +23,7 @@ export const LEVELS: LevelDef[] = [
     radius: 2,
     queue: ['SOO', 'PPS', 'OOS', 'SSP', 'POO', 'OSS', 'PPO', 'SSO', 'OPP', 'SOO', 'PSS', 'OOP', 'SPP', 'OSS', 'PPO', 'SOO', 'PSS', 'OOP'],
     goal: { total: 30 },
-    par: 0,
+    par: 11,
   },
   {
     id: 'basics-03',
@@ -31,29 +31,36 @@ export const LEVELS: LevelDef[] = [
     tip: 'Stacks already on the board count too. Dig down to the colours buried inside them.',
     radius: 2,
     start: [[-1, -1, 'PPPOO'], [1, -1, 'OOOSS'], [-2, 1, 'SSSPP'], [1, 1, 'PPSSS'], [0, 0, 'SSOOP']],
-    queue: ['PP', 'OS', 'SSP', 'OOP', 'PS', 'SOO', 'PPO', 'SS', 'OOS', 'PSP', 'OO', 'SPP', 'POO', 'SS', 'OPP', 'SOS'],
+    queue: ['OOO', 'PPSS', 'SSO', 'OOPP', 'PPS', 'SOOO', 'PPSS', 'OOS', 'SSPP', 'OOP', 'SSS', 'PPP'],
     goal: { total: 40 },
-    par: 0,
+    par: 5,
   },
   {
     id: 'basics-04',
     name: 'Yellow Fever',
     tip: 'Only yellow counts here. Keep the other colours out of its way.',
     radius: 2,
-    start: [[0, 0, 'OSPY']],
-    queue: ['YYO', 'SPP', 'OYYY', 'PSS', 'YYS', 'OOP', 'SYY', 'PPYY', 'OSS', 'YYP', 'SOO', 'PYYY', 'YOO', 'SSP', 'PYY', 'OPS', 'YYS', 'POYY', 'SYY', 'YPP'],
+    start: [[0, 0, 'OSPY'], [-2, 2, 'YYPS'], [2, -2, 'SOYY']],
+    queue: ['YYYO', 'SPP', 'OYYY', 'PSSY', 'YYS', 'OOPY', 'SYYY', 'PPO', 'OSYY', 'YYP', 'SOO', 'PYYY'],
     goal: { colors: { Y: 20 } },
-    par: 0,
+    par: 8,
   },
   {
     id: 'basics-05',
     name: 'Tight Squeeze',
-    tip: 'Less room, fewer stacks: every cell counts, so plan where each colour will gather.',
+    tip: 'Some colours can never make ten. Herd them together, or they will fill the board.',
     radius: 3,
-    blocked: [[0, 0], [-3, 0], [3, 0], [0, -3], [0, 3], [3, -3], [-3, 3]],
-    queue: ['OOS', 'SPP', 'POO', 'SSO', 'OPP', 'PSS', 'OOP', 'SSO', 'PPS', 'OSS', 'POO', 'SPP', 'OOS', 'PPO', 'SSP', 'OOP', 'SSO', 'PPS'],
+    // a stone rim and a stone pillar in the middle
+    blocked: [
+      [0, -3], [1, -3], [2, -3], [3, -3], [-1, -2], [3, -2], [-2, -1], [3, -1], [-3, 0], [0, 0],
+      [3, 0], [-3, 1], [2, 1], [-3, 2], [1, 2], [-3, 3], [-2, 3], [-1, 3], [0, 3],
+    ],
+    // junk: green and blue have 6 tiles each, so they can never burst
+    start: [[0, -2, 'GG'], [0, 2, 'BB'], [-2, 0, 'GG'], [2, 0, 'BB'], [2, -2, 'GG'], [-2, 2, 'BB']],
+    // yellow and purple are clutter too (7 each)
+    queue: ['YOOO', 'PSSS', 'OOYS', 'SSPO', 'YOOS', 'PSSO', 'YOO', 'PSS', 'YSOO', 'POSS', 'OOO', 'SSS', 'YOSS', 'POOS', 'OOS', 'SSO', 'YO', 'PS'],
     goal: { total: 30 },
-    par: 0,
+    par: 11,
   },
 ];
 
