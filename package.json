@@ -14,7 +14,10 @@
     "preview": "vite preview --host",
     "test": "vitest run",
     "e2e": "npm run build && E2E_NO_BUILD=1 tsx e2e/play.ts && E2E_NO_BUILD=1 tsx e2e/flows.ts && node e2e/webapp.cjs",
-    "levels": "tsx scripts/levels.ts"
+    "levels": "tsx scripts/levels.ts",
+    "e2e:all": "npm run build && E2E_NO_BUILD=1 tsx e2e/play.ts --all",
+    "levels:verify": "tsx scripts/verify.ts",
+    "generate": "tsx scripts/generate.ts"
   },
   "dependencies": {
     "@capacitor/core": "8.6.3",

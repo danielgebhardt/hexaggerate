@@ -1,4 +1,5 @@
 /** Saved progress and settings (Capacitor Preferences; localStorage on the web). */
+import { parseId } from '../core/sets';
 import { LEVELS } from '../levels';
 import { setHaptics, storeGet, storeSet } from './platform';
 
@@ -60,6 +61,19 @@ export function isUnlocked(id: string, progress = data.levels): boolean {
 }
 
 export const totalStars = () => Object.values(data.levels).reduce((a, l) => a + l.stars, 0);
+
+/** The levels of set `set` (1-based), in order. */
+export const setLevels = (set: number) => LEVELS.filter((l) => parseId(l.id)?.set === set);
+
+export const clearedCount = (set: number) => setLevels(set).filter((l) => data.levels[l.id]).length;
+
+export const setStars = (set: number) => setLevels(set).reduce((a, l) => a + (data.levels[l.id]?.stars ?? 0), 0);
+
+/** A set opens with its first level (when the last level of the set before it is cleared). */
+export const isSetOpen = (set: number) => {
+  const first = setLevels(set)[0];
+  return !!first && isUnlocked(first.id);
+};
 
 export function markTipSeen(id: string) {
   if (data.tipsSeen.includes(id)) return;

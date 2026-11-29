@@ -85,6 +85,81 @@ export function drawStone(g: G, cx: number, cy: number, r: number) {
   g.fillCircle(cx + r * 0.05, cy - h - r * 0.25, r * 0.05);
 }
 
+/**
+ * Cracked stone: a stone pillar, lower and sandier than plain stone, with one dark crack
+ * line across its top per crack left (so it reads without colour).
+ */
+export function drawCrackedStone(g: G, cx: number, cy: number, r: number, cracks: number) {
+  const h = r * 0.42;
+  g.fillStyle(UI.crackDark, 1);
+  g.fillPoints(hexPoints(cx, cy + r * 0.04, r * 0.94), true);
+  g.fillStyle(UI.crack, 1);
+  g.fillPoints(hexPoints(cx, cy - h * 0.15, r * 0.94), true);
+  g.fillStyle(UI.crackLight, 1);
+  g.fillPoints(hexPoints(cx, cy - h, r * 0.94), true);
+  const top = cy - h;
+  // crack lines: zigzags from the rim towards the middle, in fixed places
+  const paths = CRACKS.slice(0, Math.max(0, Math.min(cracks, CRACKS.length)));
+  for (const path of paths) {
+    const pts = path.map(([x, y]) => ({ x: cx + x * r, y: top + y * r * TILT }));
+    g.lineStyle(Math.max(2, r * 0.09), UI.crackLine, 1);
+    g.beginPath();
+    g.moveTo(pts[0].x, pts[0].y);
+    for (const p of pts.slice(1)) g.lineTo(p.x, p.y);
+    g.strokePath();
+    // a lighter edge beside the crack, so it looks cut into the stone
+    g.lineStyle(Math.max(1, r * 0.04), UI.crackGlint, 0.8);
+    g.beginPath();
+    g.moveTo(pts[0].x + r * 0.05, pts[0].y + r * 0.04);
+    for (const p of pts.slice(1)) g.lineTo(p.x + r * 0.05, p.y + r * 0.04);
+    g.strokePath();
+  }
+}
+
+/** Crack lines on a cracked stone's top face (unit hexagon coordinates), up to 3. */
+const CRACKS: [number, number][][] = [
+  [[-0.78, -0.2], [-0.42, -0.04], [-0.3, -0.3], [0.04, -0.12]],
+  [[0.72, 0.3], [0.36, 0.18], [0.3, 0.46], [-0.02, 0.3]],
+  [[0.12, -0.86], [0.2, -0.5], [0.44, -0.42], [0.5, -0.12]],
+];
+
+/**
+ * The ice shell round a frozen stack of n tiles standing on (cx, cy): a translucent hexagonal
+ * prism a little bigger than the stack, with one bright outline per layer of ice (the
+ * scene adds the count as text).
+ */
+export function drawIce(g: G, cx: number, cy: number, r: number, n: number, layers: number, alpha = 1) {
+  const R = r * 1.12;
+  const step = stackStep(n, r);
+  const topY = cy - Math.max(0, n - 1) * step - r * 0.16;
+  const baseY = cy + r * TILE_STEP + r * 0.06;
+  const top = hexPoints(cx, topY, R);
+  const base = hexPoints(cx, baseY, R);
+  // sides: the band between the top face and the base, the half facing us (corners 1..5,
+  // clockwise from the top corner)
+  g.fillStyle(UI.ice, 0.26 * alpha);
+  const front = [top[1], top[2], top[3], top[4], top[5], base[5], base[4], base[3], base[2], base[1]];
+  g.fillPoints(front as unknown as Phaser.Math.Vector2[], true);
+  g.fillStyle(UI.iceLight, 0.34 * alpha);
+  g.fillPoints(top, true);
+  // vertical edges
+  g.lineStyle(Math.max(1.5, r * 0.05), UI.iceEdge, 0.75 * alpha);
+  for (const k of [1, 2, 3, 4, 5]) g.lineBetween(top[k].x, top[k].y, base[k].x, base[k].y);
+  // one outline per layer of ice, nested on the top face
+  for (let k = 0; k < layers; k++) {
+    g.lineStyle(Math.max(1.5, r * 0.06), UI.iceEdge, (0.95 - k * 0.15) * alpha);
+    g.strokePoints(hexPoints(cx, topY, R * (1 - k * 0.14)), true);
+  }
+  g.strokePoints(base.slice(1, 6), false);
+  // frosty streaks
+  g.lineStyle(Math.max(1, r * 0.04), 0xffffff, 0.55 * alpha);
+  g.lineBetween(cx - R * 0.55, baseY - (baseY - topY) * 0.25, cx - R * 0.35, baseY - (baseY - topY) * 0.7);
+  g.lineBetween(cx + R * 0.45, baseY - (baseY - topY) * 0.2, cx + R * 0.6, baseY - (baseY - topY) * 0.5);
+}
+
+/** Where the ice count sits on a frozen stack of n tiles (relative to the cell centre). */
+export const iceBadge = (n: number, r: number) => ({ x: r * 0.78, y: -Math.max(0, n - 1) * stackStep(n, r) - r * 0.62 });
+
 export function drawGlyph(g: G, kind: Glyph, cx: number, cy: number, r: number, color: number, alpha = 1) {
   g.fillStyle(color, alpha);
   const sy = TILT; // symbols lie on the tilted top face

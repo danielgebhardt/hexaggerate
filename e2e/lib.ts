@@ -27,6 +27,10 @@ export interface Info {
   tray: number[];
   stacks: string[];
   shown: string[];
+  cracks: number[];
+  ice: number[];
+  shownCracks: number[];
+  shownIce: number[];
   cleared: number[];
   buttons: Record<string, [number, number, number, number]>;
   panel: Record<string, [number, number, number, number]>;
@@ -108,6 +112,12 @@ export async function dragTo(page: Page, cdp: CDPSession, slot: number, cell: nu
   await page.waitForTimeout(60);
   return idle(page);
 }
+
+/** What's drawn matches the rules: stacks, cracked stone and ice. */
+export const drawnMatches = (i: Info) =>
+  JSON.stringify(i.shown) === JSON.stringify(i.stacks) &&
+  JSON.stringify(i.shownCracks) === JSON.stringify(i.cracks) &&
+  JSON.stringify(i.shownIce) === JSON.stringify(i.ice);
 
 export function check(cond: unknown, msg: string) {
   if (!cond) throw new Error(msg);

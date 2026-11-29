@@ -183,7 +183,8 @@ export function build(spec: Spec, seed: number): LevelDef {
     const n = int(rng, spec.cracked.n);
     const w = spec.cracked.where ?? 'any';
     const cells = spec.cracked.arcs ? takeArcs(rng, w === 'ring1' ? 1 : w === 'ring2' ? 2 : R, n, used) : takeCells(rng, cellsWhere(R, w), n, used);
-    for (const a of cells) cracked.push([a.q, a.r, int(rng, spec.cracked.cracks)]);
+    // the first (and its mirror) gets the most cracks, so the tip's promise holds
+    cells.forEach((a, k) => cracked.push([a.q, a.r, k < 2 ? spec.cracked!.cracks[1] : int(rng, spec.cracked!.cracks)]));
   }
 
   // tiles: each burstable colour gets its bursts' worth plus a little slack
@@ -207,7 +208,7 @@ export function build(spec: Spec, seed: number): LevelDef {
       const size = int(rng, spec.frozen.size);
       const runs = size >= 4 && rng() < 0.5 ? 2 : 1;
       const st = makeStack(rng, pool, size, runs, goalColors ? pick(rng, [...goalColors]) : pick(rng, [...spec.colors]));
-      if (st) frozen.push([a.q, a.r, st, int(rng, spec.frozen.ice)]);
+      if (st) frozen.push([a.q, a.r, st, frozen.length ? int(rng, spec.frozen.ice) : spec.frozen.ice[1]]);
     }
   }
   // old towers

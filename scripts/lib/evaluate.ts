@@ -21,9 +21,9 @@ export const TIERS: { greedy: Range; random: Range }[] = [
   { greedy: [190, 200], random: [50, 200] },
   { greedy: [175, 200], random: [10, 100] },
   { greedy: [140, 196], random: [4, 50] },
-  { greedy: [95, 165], random: [2, 30] },
+  { greedy: [95, 165], random: [1, 30] },
   { greedy: [55, 125], random: [1, 20] },
-  { greedy: [20, 80], random: [1, 15] },
+  { greedy: [20, 80], random: [0, 15] },
 ];
 
 /** The middle of a tier, for ranking candidates. */
