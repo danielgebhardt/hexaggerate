@@ -21,6 +21,7 @@ import { type Info, check, dragTo, drawnMatches, idle, info, openLevel, start, t
 /** The stored solution up to and including the first placement with an event `want` picks out. */
 function upTo(level: LevelDef, want: (e: GameEvent) => boolean): { moves: Move[]; event: GameEvent } {
   const c = compile(level);
+  // (throws if the solution never does that)
   const sol = storedMoves(c, level.solution!);
   let s = initialState(c);
   for (const [k, m] of sol.entries()) {
@@ -157,9 +158,11 @@ async function main() {
       if (errors.length) throw new Error('page errors: ' + errors.join('; '));
       await page.close();
     }
-    // --- frozen stacks (the first level of set 3)
+    // --- frozen stacks: the first ice level whose solution thaws a stack before its last
+    // placement (in the first few levels the thaw is part of the winning cascade)
     {
-      const level = levelById('ice-01')!;
+      const level = LEVELS.find((l) => l.frozen?.length && upTo(l, (e) => e.type === 'thaw' && e.left === 0).moves.length < l.par)!;
+      console.log(`  (frozen-stack flow on ${level.id})`);
       const c = compile(level);
       const { page, cdp, errors } = await openLevel(ctx, url, level.id);
       const frozen = initialState(c).ice.findIndex((n) => n > 0);
