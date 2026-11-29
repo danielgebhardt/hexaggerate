@@ -70,7 +70,8 @@ const crackCore = (cracks: [number, number]): Family => ({
   clutterTiles: [5, 8],
   cracked: { n: [10, 12], cracks, where: 'ring2', arcs: true },
 });
-const crackRim3: Family = { ...R3, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.5, blocked: [6, 8], where: 'inner', clutter: 'G', clutterTiles: [5, 8], ...crack([10, 14], [1, 2]) };
+// a cracked wall through the middle ring, plain stone on the rim
+const crackLine: Family = { ...R2, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.65, blocked: [4, 6], where: 'rim', clutter: 'G', clutterTiles: [5, 8], cracked: { n: [3, 4], cracks: [1, 2], where: 'ring1', arcs: true, single: true } };
 const crackGoal = (c: string, others: string, cracks: [number, number]): Family => ({ ...colorGoal(c, others), ...crack([8, 12], cracks) });
 const crackTowers: Family = { ...towers, colors: 'OSP', clutter: 'G', clutterTiles: [5, 8], ...crack([8, 12], [1, 2]) };
 const crackJunk = (cracks: [number, number]): Family => ({ ...junk, goalShare: 0.7, ...crack([8, 12], cracks) });
@@ -137,22 +138,22 @@ export const SPECS: Spec[] = [
   spec('crack-07', 2, { ...crackDuo, clutter: 'G', clutterTiles: [5, 8] }, 'Rubble', 'Green can never make ten. Break stone to make room for it.'),
   spec('crack-08', 3, crackWall, 'Stonewalled', 'The board is mostly stone. Burst along the wall to open it up.'),
   spec('crack-09', 3, crackCore([1, 1]), 'Inner Sanctum', 'A small room inside a ring of cracked stone. Break out before it fills.'),
-  spec('crack-10', 2, { ...crackDuo, clutter: 'G', clutterTiles: [5, 8], ...crack([8, 10], [2, 2]) }, 'Hard Rock', 'Every stone here has two cracks. Burst twice beside it to break through.'),
+  spec('crack-10', 3, { ...crackDuo, clutter: 'GB', clutterTiles: [5, 8], ...crack([8, 10], [2, 2]) }, 'Hard Rock', 'Every stone here has two cracks. Burst twice beside it to break through.'),
   spec('crack-11', 3, crackTowers, 'Ruined Wall', 'Old towers stand beside the cracked stone. Burst them to break it.'),
   spec('crack-12', 3, crackGoal('Y', 'OS', [1, 2]), 'Gold Mine', 'Only yellow counts. Break the stone for room to gather it.'),
   spec('crack-13', 4, crackJunk([1, 2]), 'Scrap Heap', 'Green and blue are junk. Break stone early so the junk has somewhere to go.'),
   spec('crack-14', 2, { ...crackEasy, style: 'duo', goalShare: 0.45 }, 'Pebbles', 'A breather: stone that breaks easily. Use the room well.'),
-  spec('crack-15', 3, crackRim3, 'Fault Line', 'A big board edged with cracked stone. Burst along the edge to claim it.'),
+  spec('crack-15', 3, crackLine, 'Fault Line', 'A crack runs through the middle of the board. Burst along it to open it up.'),
   spec('crack-16', 4, crackCore([1, 2]), 'Keep', 'A small room in thick walls. Every burst should break something.'),
   spec('crack-17', 4, { ...crackWall, ...crack([10, 12], [1, 2]) }, 'Bedrock', 'Two cracks on some of the wall. Burst where it breaks the most stone.'),
   spec('crack-18', 3, { ...crackGoal('S', 'OP', [1, 1]), clutter: 'G', clutterTiles: [5, 8] }, 'Sky Light', 'Only sky blue counts; green is junk. Break stone to keep room for both.'),
-  spec('crack-19', 4, { ...crackTowers, goalShare: 0.7, ...wall([8, 10], [2, 3]) }, 'Siege', 'Thick stone and old towers. Burst the towers where they crack the most.'),
+  spec('crack-19', 3, { ...crackTowers, clutter: 'GB', goalShare: 0.7, ...wall([8, 10], [2, 3]) }, 'Siege', 'Thick stone and old towers. Burst the towers where they crack the most.'),
   spec('crack-20', 5, { ...crackWall, ...crack([10, 12], [1, 3]) }, 'Avalanche', 'Stone with up to three cracks, and junk everywhere. Plan every burst.'),
   spec('crack-21', 3, { ...crackDuo, colors: 'OSGY', ...crack([8, 10], [1, 2]) }, 'Mosaic', 'Four colours and a wall of stone. Break it to give each colour room.'),
   spec('crack-22', 4, { ...crackJunk([2, 3]), ...wall([8, 10], [2, 3]) }, 'Landslide', 'Junk, and stone that takes two or three bursts. Room is precious.'),
   spec('crack-23', 5, crackCore([1, 3]), 'Dungeon', 'A tiny room, thick walls. Break out one burst at a time.'),
   spec('crack-24', 4, { ...crackGoal('V', 'OS', [1, 3]), clutter: 'P', clutterTiles: [5, 8] }, 'Ember', 'Only vermillion counts. Break stone to make room, and park purple out of the way.'),
-  spec('crack-25', 5, { ...crackRim3, clutter: 'GB', goalShare: 0.6, ...crack([10, 14], [2, 3]) }, 'Stonebreaker', 'Thick stone, junk, three colours. Everything you have learned about stone.'),
+  spec('crack-25', 5, { ...crackWall, colors: 'OSPY', bursts: [1, 1], slack: [2, 6], goalShare: 0.65, ...crack([10, 12], [1, 3]) }, 'Stonebreaker', 'Stone up to three cracks thick, junk and four colours: all you have learned about stone.'),
 
   // set 3: Deep Freeze (levels 50–74)
   spec('ice-01', 0, iceEasy, 'Thin Ice', 'Frozen stacks can’t pour or be poured on. A burst beside one breaks the ice and sets it free.'),
@@ -167,13 +168,13 @@ export const SPECS: Spec[] = [
   spec('ice-10', 2, { ...iceDuo, ...ice([2, 3], [2, 2]) }, 'Deep Frost', 'Every frozen stack has two layers. Two bursts beside it, then it joins in.'),
   spec('ice-11', 3, iceJunk, 'Permafrost', 'Green is junk and some stacks are frozen. Thaw them before the board fills.'),
   spec('ice-12', 3, iceGoal('S', 'OY', [1, 2]), 'Icicle', 'Only sky blue counts, purple is junk, and the frozen stacks hold some sky blue.'),
-  spec('ice-13', 4, iceCrack([1, 1]), 'Cold Stone', 'Cracked stone and frozen stacks together. One burst can break both.'),
+  spec('ice-13', 4, { ...iceCrack([1, 1]), budget: 600_000 }, 'Cold Stone', 'Cracked stone and frozen stacks together. One burst can break both.'),
   spec('ice-14', 2, { ...iceEasy, colors: 'OSP', ...ice([2, 3]) }, 'Snowmelt', 'A breather: thin ice everywhere. Thaw it as you go.'),
-  spec('ice-15', 3, { ...iceWide, ...ice([3, 5], [2, 3]) }, 'Tundra', 'A wide board with thick ice. Plan which stacks to thaw.'),
+  spec('ice-15', 3, { ...iceWide, ...ice([3, 5], [1, 2]) }, 'Tundra', 'A wide board, and ice up to two layers thick. Plan which stacks to thaw.'),
   spec('ice-16', 4, { ...iceGoal('G', 'OS', [1, 2]), goalShare: 1, slack: [2, 5] }, 'Evergreen', 'Only green counts, purple is junk, and some green is frozen.'),
   spec('ice-17', 4, iceCore, 'Ice Palace', 'Frozen stacks in a small room walled by cracked stone. Break out and thaw.'),
   spec('ice-18', 3, { ...iceJunk, ...ice([2, 3], [2, 3]) }, 'Hailstorm', 'Thick ice and junk. Keep the junk away from the frozen stacks.'),
-  spec('ice-19', 4, { ...iceCrack([1, 2]), ...wall([6, 8], [2, 2]) }, 'Frostbite', 'Stone with two cracks, ice up to two layers. Every burst should hit both.'),
+  spec('ice-19', 4, { ...crackEasy, colors: 'OSP', style: 'duo', goalShare: 0.5, ...crack([12, 12], [2, 2]), ...ice([2, 2], [1, 2]) }, 'Frostbite', 'Stone with two cracks, ice up to two layers. Every burst should hit both.'),
   spec('ice-20', 5, { ...iceGoal('Y', 'OS', [2, 3], true), ...wall([6, 8], [1, 1]) }, 'Polar Night', 'Only yellow counts. Thaw it and break stone for room.'),
   spec('ice-21', 3, { ...iceTowers, ...wall([6, 8], [1, 1]) }, 'Thaw', 'Towers, ice and thin stone. Break and thaw what you need.'),
   spec('ice-22', 4, { ...iceJunk, ...wall([8, 10], [1, 2]) }, 'Whiteout', 'Junk, ice and stone. The room you win back decides it.'),

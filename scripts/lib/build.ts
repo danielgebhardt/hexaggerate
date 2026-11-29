@@ -46,6 +46,8 @@ export interface Spec {
   frozen?: { n: Range; ice: Range; size: Range };
   /** Accepted par. */
   par: Range;
+  /** Solver node budget for proving par (default 250k, about a second). */
+  budget?: number;
 }
 
 const pick = <T>(rng: Rng, a: readonly T[]): T => a[Math.floor(rng() * a.length)];

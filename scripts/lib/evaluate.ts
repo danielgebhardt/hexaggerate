@@ -127,11 +127,12 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
 }
 
 /**
- * The solution must use the slot's obstacles: break at least one stone, thaw at least one
- * stack. (Otherwise, for a player who finds par, the obstacle is only stone.) Null if it does.
+ * The solution must use the slot's obstacle: break at least one stone (cracked-stone levels),
+ * thaw at least one stack (frozen-stack levels). (Otherwise, for a player who finds par, the obstacle is only stone.) Null if it does.
  */
 export function unusedObstacle(spec: Spec, e: Eval): string | null {
-  if (spec.cracked && !e.broke) return 'the solution breaks no stone';
+  // in levels that mix in cracked stone with ice, the ice is the theme: the wall must still matter (audit)
+  if (spec.cracked && !spec.frozen && !e.broke) return 'the solution breaks no stone';
   if (spec.frozen && !e.thawed) return 'the solution thaws no stack';
   return null;
 }

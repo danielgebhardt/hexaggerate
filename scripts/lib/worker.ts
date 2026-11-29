@@ -16,7 +16,7 @@ parentPort!.on('message', (job: Job) => {
   let msg;
   try {
     const level = build(spec, job.seed);
-    const e = evaluate(spec, level, { maxNodes: job.maxNodes });
+    const e = evaluate(spec, level, { maxNodes: spec.budget ?? job.maxNodes });
     msg = { job, ms: Date.now() - t0, level: e.ok ? { ...level, par: e.par, solution: e.solution } : null, eval: { ...e, solution: undefined } };
   } catch (err) {
     msg = { job, ms: Date.now() - t0, level: null, eval: { ok: false, reject: `error: ${(err as Error).message}` } };
