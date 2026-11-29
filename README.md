@@ -20,14 +20,23 @@ Source of truth: the home lab's Forgejo (`https://git.lab.dgebhardt.com/daniel/h
 - **Stars:** 3 if you win within par (the fewest placements possible), 2 within par + 20% (at least +2), else 1.
   Undo is unlimited but costs a star; restarting forgives it.
 - Every colour has its own symbol on the top tile, so the game never relies on colour alone.
+- **Cracked stone** (from level 25) holds no stack. Every burst right beside it takes a crack off (the lines on
+  top show how many are left); when the last one goes, it breaks and the cell is yours to build on.
+- **Frozen stacks** (from level 50) sit under ice (the number shows its layers). They don't pour and nothing pours
+  onto them. Every burst right beside one takes a layer off; when the last one goes, it thaws and joins in at once.
 
-| Level | Name | What's new | Par |
-| --- | --- | --- | --- |
-| 1 | First Stack | Two colours, room to spare: how merges and bursts work | 7 |
-| 2 | Chain Reaction | Three colours; stacks of two colours set off cascades | 11 |
-| 3 | Old Towers | Stacks already on the board, with colours buried inside | 5 |
-| 4 | Yellow Fever | Only yellow counts; three other colours are in the way | 8 |
-| 5 | Tight Squeeze | A bigger board with stone pillars and junk colours that can never burst: room runs out | 11 |
+74 levels in three sets; a level opens when the one before it is cleared.
+
+| Levels | Set | What's in it |
+| --- | --- | --- |
+| 1–24 | Basics | Two to five colours, old towers, colour goals, stone, and junk colours that can never make ten |
+| 25–49 | Cracked Stone | Bursts break cracked stone (1–3 cracks) and give the room back |
+| 50–74 | Deep Freeze | Bursts thaw frozen stacks (1–3 layers); later levels mix in cracked stone |
+
+Levels 1–5 were made by hand. The rest were made by a generator (`npm run generate`) from per-level specs: it keeps
+a candidate only if the solver proves its par within about a second, two simple bots (random and greedy) win about
+as often as the level's place in the difficulty curve asks, every obstacle changes the par or the bots' wins, and it
+isn't a near-copy of another level. Every shipped level is frozen by hash (`src/levels/levels.lock.json`).
 
 ## Run it
 
@@ -37,11 +46,13 @@ You need Node 24 (`.nvmrc`).
 npm ci                 # install the exact versions in package-lock.json
 npm run dev            # open the printed URL; use your browser's phone emulation
                        #   ?level=basics-03 opens a level, ?debug shows the diagnostics panel
-npm test               # rules, solver vs brute force, the 5 levels' pars, undo and stars
+npm test               # rules, solver vs brute force, every level's stored solution and frozen hash, undo, stars
 npm run build          # typecheck + production build into dist/
 npx playwright install --only-shell chromium   # once: the browser for the e2e checks
-npm run e2e            # plays every level with touch drags, UI flows, and the web-app check
-npm run levels         # pars, solver effort and bot win rates per level
+npm run e2e            # plays a sample of levels with touch drags, UI flows, and the web-app check
+npm run e2e:all        # plays all 74 levels with touch drags
+npm run levels         # pars, solver effort, bot win rates and the obstacle audit per level
+npm run levels:verify  # re-proves every par with the solver
 ```
 
 To try it on a phone during development, run `npm run dev` and open the network URL on a phone on the same network.
@@ -79,12 +90,17 @@ src/
     solver.ts      exact IDA* solver for par
     players.ts     random and greedy bots for the level report
     session.ts     undo and stars
-  levels/        the hand-made levels (TypeScript data)
+    sets.ts        the level sets: ids and display numbers
+    audit.ts       does every obstacle matter?
+  levels/        the hand-made levels (TypeScript), the generated ones (levels.json), the lock file
   game/          Phaser side: scenes (menu, levels, play), drawing, palette, audio, save, platform, debug panel
     feel.ts        every animation timing, named
   name.ts        the display name
 scripts/
+  generate.ts    the level generator (specs, builder, evaluator in lib/)
   levels.ts      the level report
+  verify.ts      re-prove every par
+  freeze.ts      pin new levels in the lock file
   lib/           web-app plugin and icon rasteriser
 tests/           Vitest
 e2e/             play.ts, flows.ts (Playwright, real touches), webapp.cjs (installable/offline)

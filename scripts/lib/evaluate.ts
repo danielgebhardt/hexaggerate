@@ -112,6 +112,8 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
     else e.greedyOut++;
   }
   if (!opts.full && !within(e.par, spec.par)) return { ...e, reject: `par ${e.par}` };
+  const unused = unusedObstacle(spec, e);
+  if (!opts.full && unused) return { ...e, reject: unused };
   if (c.obstacles) {
     e.audit = auditLevel({ ...level, par: e.par }, { par: e.par, random: e.random, greedy: e.greedy }, opts.maxNodes ?? 250_000, !opts.full);
     const bad = e.audit.find((a) => !a.matters);
@@ -119,4 +121,14 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
   }
   e.ok = true;
   return e;
+}
+
+/**
+ * The solution must use the slot's obstacles: break at least one stone, thaw at least one
+ * stack. (Otherwise, for a player who finds par, the obstacle is only stone.) Null if it does.
+ */
+export function unusedObstacle(spec: Spec, e: Eval): string | null {
+  if (spec.cracked && !e.broke) return 'the solution breaks no stone';
+  if (spec.frozen && !e.thawed) return 'the solution thaws no stack';
+  return null;
 }

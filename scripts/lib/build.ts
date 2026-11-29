@@ -41,7 +41,7 @@ export interface Spec {
   start?: Range;
   startSize?: Range;
   /** Cracked stone: how many, cracks each, and where. */
-  cracked?: { n: Range; cracks: Range; where?: Where; arcs?: boolean };
+  cracked?: { n: Range; cracks: Range; where?: Where; arcs?: boolean; single?: boolean };
   /** Frozen stacks: how many, ice each, tiles each, and the share of goal colour inside. */
   frozen?: { n: Range; ice: Range; size: Range };
   /** Accepted par. */
@@ -114,17 +114,18 @@ export function ring(d: number): Axial[] {
 }
 
 /**
- * Two mirrored arcs of n cells in all (n/2 each, contiguous) on ring d: cracked walls. Cells
+ * Two mirrored arcs of n cells in all (n/2 each, contiguous) on ring d, or one arc of n with
+ * `single`: cracked walls. Cells
  * already used are skipped (the arcs may then be broken up).
  */
-function takeArcs(rng: Rng, d: number, n: number, used: Set<string>): Axial[] {
+function takeArcs(rng: Rng, d: number, n: number, used: Set<string>, single = false): Axial[] {
   const rg = ring(d);
-  const half = Math.max(1, Math.round(n / 2));
+  const half = single ? n : Math.max(1, Math.round(n / 2));
   const k0 = Math.floor(rng() * rg.length);
   const out: Axial[] = [];
   for (let j = 0; j < half && out.length < n; j++) {
     const a = rg[(k0 + j) % rg.length];
-    for (const b of [a, { q: -a.q + 0, r: -a.r + 0 }]) {
+    for (const b of single ? [a] : [a, { q: -a.q + 0, r: -a.r + 0 }]) {
       if (out.length >= n || used.has(key(b))) continue;
       used.add(key(b));
       out.push(b);
@@ -182,7 +183,7 @@ export function build(spec: Spec, seed: number): LevelDef {
   if (spec.cracked) {
     const n = int(rng, spec.cracked.n);
     const w = spec.cracked.where ?? 'any';
-    const cells = spec.cracked.arcs ? takeArcs(rng, w === 'ring1' ? 1 : w === 'ring2' ? 2 : R, n, used) : takeCells(rng, cellsWhere(R, w), n, used);
+    const cells = spec.cracked.arcs ? takeArcs(rng, w === 'ring1' ? 1 : w === 'ring2' ? 2 : R, n, used, spec.cracked.single) : takeCells(rng, cellsWhere(R, w), n, used);
     // the first (and its mirror) gets the most cracks, so the tip's promise holds
     cells.forEach((a, k) => cracked.push([a.q, a.r, k < 2 ? spec.cracked!.cracks[1] : int(rng, spec.cracked!.cracks)]));
   }

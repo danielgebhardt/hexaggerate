@@ -27,7 +27,7 @@ import { fnv1a } from '../src/core/rng';
 import { ALL_IDS } from '../src/core/sets';
 import type { LevelDef } from '../src/core/types';
 import type { Eval } from './lib/evaluate';
-import { tierTarget } from './lib/evaluate';
+import { tierTarget, unusedObstacle } from './lib/evaluate';
 import { similarity } from './lib/similar';
 import { SPECS, type Spec } from './lib/specs';
 import type { Job } from './lib/worker';
@@ -55,6 +55,9 @@ const flag = (k: string) => process.argv.includes(k);
 const readJson = <T>(f: string, d: T): T => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : d);
 const logFile = (id: string) => join(outDir, `${id}.jsonl`);
 
+/** A keeper: passed every check (including ones added after it was logged). */
+const usable = (spec: Spec, r: Record_) => r.eval.ok && !!r.level && !unusedObstacle(spec, r.eval);
+
 function records(id: string): Record_[] {
   if (!existsSync(logFile(id))) return [];
   return readFileSync(logFile(id), 'utf8')
@@ -68,7 +71,7 @@ const seedFor = (id: string, k: number) => (parseInt(fnv1a(id), 16) % 1_000_000)
 
 async function generate(slots: Spec[], tries: number, want: number, threads: number, maxNodes: number) {
   const done = new Map(slots.map((s) => [s.id, new Set(records(s.id).map((r) => r.seed))]));
-  const kept = new Map(slots.map((s) => [s.id, records(s.id).filter((r) => r.eval.ok).length]));
+  const kept = new Map(slots.map((s) => [s.id, records(s.id).filter((r) => usable(s, r)).length]));
   const jobs: Job[] = [];
   for (let k = 0; k < tries; k++)
     for (const s of slots) {
@@ -134,9 +137,6 @@ function score(spec: Spec, e: Eval): number {
   const t = tierTarget(spec.tier);
   let s = Math.abs(e.greedy! - t.greedy) / 40 + Math.abs(Math.log((e.random! + 1) / (t.random + 1)));
   s += (e.nodes! / 250_000) * 0.5;
-  // the solution should use the slot's obstacle
-  if (spec.cracked && !e.broke) s += 0.6;
-  if (spec.frozen && !e.thawed) s += 0.6;
   return s;
 }
 
@@ -149,7 +149,7 @@ function select(slots: Spec[], hand: LevelDef[], current: LevelDef[]) {
     const spec = slots.find((s) => s.id === id);
     if (!spec) continue;
     const cands = records(id)
-      .filter((r) => r.eval.ok && r.level)
+      .filter((r) => usable(spec, r))
       .map((r) => ({ r, s: score(spec, r.eval) }))
       .sort((a, b) => a.s - b.s);
     const best = cands.find(({ r }) => chosen.every((l) => similarity(l, r.level!) < 0.75));
