@@ -35,7 +35,7 @@
   - `npm ci`: install exactly what `package-lock.json` says (downloads no browsers).
   - `npm run dev`: dev server on the network (no service worker in dev). `?level=basics-03` opens a level directly;
     `?debug` (or 5 quick taps in the top-left corner) opens the diagnostics panel.
-  - `npx tsc --noEmit`: typecheck. `npm test`: unit tests (Vitest, about 5 s).
+  - `npx tsc --noEmit`: typecheck. `npm test`: unit tests (Vitest, about 10 s; it re-proves all 74 pars).
   - `npm run build`: typecheck, then the production build into `dist/`.
   - `npx playwright install --only-shell chromium`: once, the browser for the e2e checks (`PLAYWRIGHT_BROWSERS_PATH`
     is respected). The e2e scripts use `PW_CHROMIUM` or `/opt/pw-browsers/chromium` instead when set/present.
@@ -47,8 +47,8 @@
     level and saves screenshots to `e2e/shots/` (gitignored).
   - `npm run levels`: per level, the solver's par and effort, random/greedy bot wins out of 200, how greedy loses,
     and the obstacle audit (not asserted). `-- --md` prints a markdown table.
-  - `npm run levels:verify`: re-proves every par with the solver and replays every stored solution (npm test only
-    replays them and re-proves the hand-made five).
+  - `npm run levels:verify`: re-proves every par with the solver and replays every stored solution (npm test
+    replays and re-proves them too, with a smaller budget).
   - `npm run generate`: the level generator (below). `npx tsx scripts/freeze.ts`: freeze new levels.
 
 ## Workflow

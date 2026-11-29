@@ -120,14 +120,13 @@ describe('levels', () => {
     });
   }
 
-  // Re-proving every par takes the solver a while: npm run levels:verify does all of them.
-  // Here the hand-made five are re-proved.
-  for (const [id, want] of Object.entries(SHIPPED))
-    it(`the solver re-proves ${id}'s par ${want.par}`, () => {
-      const c = compile(levelById(id)!);
+  // The solver re-proves every par (about 6 s in all; npm run levels:verify does the same with a bigger budget).
+  for (const level of LEVELS)
+    it(`the solver re-proves ${level.id}'s par ${level.par}`, () => {
+      const c = compile(level);
       const r = solve(c, initialState(c), { maxNodes: 1_000_000 });
       expect(r.solvable).toBe(true);
-      expect(r.moves.length).toBe(want.par);
+      expect(r.moves.length).toBe(level.par);
     });
 
   it("basics-05's junk colours can never burst", () => {

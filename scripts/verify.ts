@@ -1,7 +1,7 @@
 /**
  * Re-prove every level's par with the solver, and replay every stored solution.
- * Slower than npm test (which replays the solutions and checks the frozen hashes, but
- * re-proves only the hand-made five). Exits 1 on any mismatch.
+ * npm test does the same with a 1M-node budget; this uses 5M and prints each level's effort.
+ * Exits 1 on any mismatch.
  *
  *   npm run levels:verify               # every level
  *   npm run levels:verify -- '^ice-'    # some levels (regex on ids)
