@@ -4,7 +4,7 @@
  *
  * Emits into every build, nothing committed:
  *   manifest.webmanifest, icon-192.png, icon-512.png, icon-maskable-512.png,
- *   apple-touch-icon.png (all from scripts/lib/icons.ts), and sw.js.
+ *   apple-touch-icon.png (all drawn by scripts/lib/iconart.ts), and sw.js.
  *
  * The service worker precaches every built file. Page loads are network-first with a 4 s timeout
  * (so a new version shows up on the next launch, and offline still works); everything else is
@@ -13,16 +13,17 @@
  */
 import { createHash } from 'node:crypto';
 import type { Plugin } from 'vite';
-import { BG, maskableIcon, squareIcon } from './icons.ts';
+import { GAME_NAME } from '../../src/name.ts';
+import { BG, squareIcon } from './iconart.ts';
 
-const NAME = 'Hexaggerate';
-const SHORT = 'Hexaggerate';
+const NAME = GAME_NAME;
+const SHORT = GAME_NAME;
 
-const icons = async (): Promise<Record<string, Buffer>> => ({
-  'icon-192.png': await squareIcon(192),
-  'icon-512.png': await squareIcon(512),
-  'icon-maskable-512.png': await maskableIcon(512),
-  'apple-touch-icon.png': await squareIcon(180),
+const icons = (): Record<string, Buffer> => ({
+  'icon-192.png': squareIcon(192),
+  'icon-512.png': squareIcon(512),
+  'icon-maskable-512.png': squareIcon(512, 0.6),
+  'apple-touch-icon.png': squareIcon(180),
 });
 
 const manifest = () =>
@@ -30,7 +31,7 @@ const manifest = () =>
     {
       name: NAME,
       short_name: SHORT,
-      description: 'Hexaggerate, a small game.',
+      description: 'A hex-stacking puzzle: place stacks, match colours, burst runs of ten.',
       id: './',
       start_url: './',
       scope: './',
@@ -102,20 +103,20 @@ export function webApp(): Plugin {
   return {
     name: 'hexaggerate-webapp',
     enforce: 'post', // after Vite's html plugin, so index.html is in the bundle
+    // index.html says %GAME_NAME% wherever the display name goes (src/name.ts)
+    transformIndexHtml: (html) => html.replaceAll('%GAME_NAME%', GAME_NAME),
     configureServer(server) {
-      const files: Promise<Record<string, Buffer>> = icons().then((i) => ({ ...i, 'manifest.webmanifest': Buffer.from(manifest()) }));
+      const files: Record<string, Buffer> = { ...icons(), 'manifest.webmanifest': Buffer.from(manifest()) };
       server.middlewares.use((req, res, next) => {
         const name = (req.url ?? '').split('?')[0].replace(/^.*\//, '');
-        files.then((f) => {
-          const body = f[name];
-          if (!body) return next();
-          res.setHeader('Content-Type', name.endsWith('.png') ? 'image/png' : 'application/manifest+json');
-          res.end(body);
-        }, next);
+        const body = files[name];
+        if (!body) return next();
+        res.setHeader('Content-Type', name.endsWith('.png') ? 'image/png' : 'application/manifest+json');
+        res.end(body);
       });
     },
     async generateBundle(_opts, bundle) {
-      const own: Record<string, string | Buffer> = { ...(await icons()), 'manifest.webmanifest': manifest() };
+      const own: Record<string, string | Buffer> = { ...icons(), 'manifest.webmanifest': manifest() };
       for (const [fileName, source] of Object.entries(own)) this.emitFile({ type: 'asset', fileName, source });
       // Files emitted above aren't in `bundle`'s keys, so add them to the precache list explicitly.
       const built = Object.keys(bundle).filter((f) => !f.endsWith('.map'));

@@ -1,0 +1,266 @@
+/**
+ * Exact solver: the fewest placements that win a level.
+ *
+ * Iterative-deepening A* (IDA*). Every placement costs 1. The number of placements made is
+ * a function of the state (queue position and used tray slots), so a transposition table
+ * can simply remember, per state, the largest bound it has already failed under.
+ *
+ * Heuristic (admissible): no tile can be cleared unless it is on the board, and a colour
+ * only clears in bursts of BURST or more. With k more placements, the stacks you can have
+ * placed are limited by the fixed order they arrive in (the current tray in any order, then
+ * the queue TRAY at a time). For each k we bound, per colour, the most tiles of that colour
+ * that could be on the board (board now + the best k stacks for that colour, chosen
+ * separately per colour, which can only overestimate). A colour whose bound is under BURST
+ * can't clear anything more. h = the smallest k whose bounds could cover every goal
+ * requirement (at least 1 while the goal isn't met), or Infinity if even the whole queue
+ * can't.
+ *
+ * Pruning, all exact:
+ *  - tray slots holding identical stacks are tried once;
+ *  - in the last placement of an iteration, only placements that can set off a pour or a
+ *    burst are simulated (nothing else can clear a tile);
+ *  - states are hashed (Zobrist, 53 bits) into a transposition table.
+ * A node budget makes the search give up (solvable: null) instead of hanging.
+ */
+import { type Compiled, type State, goalMet, initialState, legalMoves, place, remaining, status, top, topRun } from './engine';
+import { mulberry32 } from './rng';
+import { BURST, type Move, TRAY } from './types';
+
+export interface SolveOptions {
+  /** Give up after expanding this many nodes (default 5,000,000). */
+  maxNodes?: number;
+  /** Don't look for solutions longer than this. */
+  maxDepth?: number;
+}
+
+export interface SolveResult {
+  /** true = solved (moves is optimal), false = proven unsolvable, null = gave up (budget). */
+  solvable: boolean | null;
+  moves: Move[];
+  /** Nodes expanded. */
+  nodes: number;
+}
+
+/** Per-level tables for hashing and the heuristic. */
+export interface SolverTables {
+  /** Zobrist keys: [cell][height][colour], two 32-bit halves. */
+  zCell: Uint32Array;
+  zHeights: number;
+  /** Per distinct stack (by text): a key for the tray multiset. */
+  zStack: Map<string, [number, number]>;
+  zNext: Uint32Array;
+  zCleared: Uint32Array;
+  /** perColor[q][col]: tiles of colour col in queue stack q. */
+  perColor: number[][];
+}
+
+const MAX_H = 64;
+const MAX_CLEARED = 512;
+
+export function tables(c: Compiled): SolverTables {
+  const rng = mulberry32(0x5eed);
+  const r32 = () => (rng() * 4294967296) >>> 0;
+  const zCell = new Uint32Array(c.cells.length * MAX_H * c.colors * 2).map(r32);
+  const zStack = new Map<string, [number, number]>();
+  for (const st of c.level.queue) if (!zStack.has(st)) zStack.set(st, [r32(), r32()]);
+  const zNext = new Uint32Array((c.queue.length + 1) * 2).map(r32);
+  const zCleared = new Uint32Array(c.colors * MAX_CLEARED * 2).map(r32);
+  const perColor = c.queue.map((st) => {
+    const a = Array(c.colors).fill(0);
+    for (const x of st) a[x]++;
+    return a;
+  });
+  return { zCell, zHeights: MAX_H, zStack, zNext, zCleared, perColor };
+}
+
+/** 53-bit transposition key: board, queue position, tray contents (as a multiset), cleared counts. */
+export function hashState(c: Compiled, t: SolverTables, s: State): number {
+  let hi = 0;
+  let lo = 0;
+  const C = c.colors;
+  for (let i = 0; i < s.stacks.length; i++) {
+    const st = s.stacks[i];
+    for (let h = 0; h < st.length && h < MAX_H; h++) {
+      const k = ((i * MAX_H + h) * C + st[h]) * 2;
+      hi ^= t.zCell[k];
+      lo ^= t.zCell[k + 1];
+    }
+  }
+  // tray: a sum, so the slot order doesn't matter
+  let th = 0;
+  let tl = 0;
+  for (const q of s.tray) {
+    if (q < 0) continue;
+    const z = t.zStack.get(c.level.queue[q])!;
+    th = (th + z[0]) >>> 0;
+    tl = (tl + z[1]) >>> 0;
+  }
+  hi ^= th ^ t.zNext[s.next * 2];
+  lo ^= tl ^ t.zNext[s.next * 2 + 1];
+  for (let col = 0; col < C; col++) {
+    const k = (col * MAX_CLEARED + Math.min(s.cleared[col], MAX_CLEARED - 1)) * 2;
+    hi ^= t.zCleared[k];
+    lo ^= t.zCleared[k + 1];
+  }
+  return (hi & 0x1fffff) * 4294967296 + (lo >>> 0);
+}
+
+/** Fewest more placements that could possibly meet the goal (see the file comment). */
+export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): number {
+  if (goalMet(c, s.cleared)) return 0;
+  const rem = remaining(c, s.cleared);
+  const C = c.colors;
+  // arrival order: current tray (choose freely), then groups of TRAY
+  const groups: number[][] = [s.tray.filter((q) => q >= 0)];
+  for (let k = s.next; k < c.queue.length; k += TRAY) {
+    const g: number[] = [];
+    for (let j = k; j < Math.min(k + TRAY, c.queue.length); j++) g.push(j);
+    groups.push(g);
+  }
+  const maxK = groups.reduce((a, g) => a + g.length, 0);
+  // best[col][k]: most tiles of col that k more placements can add
+  const best: number[][] = [];
+  const total: number[] = [];
+  const bestOf = (value: (q: number) => number): number[] => {
+    const out = [0];
+    let base = 0;
+    for (const g of groups) {
+      const vals = g.map(value).sort((a, b) => b - a);
+      let run = base;
+      for (const v of vals) {
+        run += v;
+        out.push(run);
+      }
+      base = run;
+    }
+    return out;
+  };
+  for (let col = 0; col < C; col++) best.push(bestOf((q) => t.perColor[q][col]));
+  const tot = bestOf((q) => c.queue[q].length);
+  for (let k = 0; k <= maxK; k++) total.push(tot[k]);
+  const board: number[] = Array(C).fill(0);
+  let boardTotal = 0;
+  for (const st of s.stacks) {
+    boardTotal += st.length;
+    for (const x of st) board[x]++;
+  }
+  for (let k = 1; k <= maxK; k++) {
+    let ok = true;
+    let clearable = 0;
+    for (let col = 0; col < C && ok; col++) {
+      const avail = board[col] + best[col][k];
+      // a colour clears only in bursts of BURST or more
+      const can = avail >= BURST ? avail : 0;
+      if (rem.colors[col] > 0 && can < rem.colors[col]) ok = false;
+      clearable += can;
+    }
+    if (!ok) continue;
+    if (Math.min(clearable, boardTotal + total[k]) >= rem.total) return k;
+  }
+  return Infinity;
+}
+
+/** Could placing `stack` on `cell` set off any event at all? */
+function canReact(c: Compiled, s: State, stack: number[], cell: number): boolean {
+  if (topRun(stack) >= BURST) return true;
+  const col = top(stack);
+  for (const n of c.nb[cell]) if (n >= 0 && s.stacks[n].length && top(s.stacks[n]) === col) return true;
+  return false;
+}
+
+class Budget extends Error {}
+
+export function solve(c: Compiled, from: State = initialState(c), opts: SolveOptions = {}): SolveResult {
+  const maxNodes = opts.maxNodes ?? 5_000_000;
+  const maxDepth = opts.maxDepth ?? Infinity;
+  const t = tables(c);
+  let nodes = 0;
+  if (goalMet(c, from.cleared)) return { solvable: true, moves: [], nodes };
+  const failed = new Map<number, number>();
+  const path: Move[] = [];
+
+  /** Search for a win within `bound` more placements. Returns true, or the smallest f over the bound. */
+  const dfs = (s: State, bound: number): number | true => {
+    if (++nodes > maxNodes) throw new Budget();
+    const key = hashState(c, t, s);
+    const seen = failed.get(key);
+    if (seen !== undefined && seen >= bound) return Infinity;
+    let min = Infinity;
+    const moves = legalMoves(c, s, true);
+    if (bound === 1) {
+      // last placement: only one that reacts can win
+      for (const m of moves) {
+        if (!canReact(c, s, c.queue[s.tray[m.slot]], m.cell)) continue;
+        const n = place(c, s, m).state;
+        if (goalMet(c, n.cleared)) {
+          path.push(m);
+          return true;
+        }
+      }
+      // anything else needs at least one more placement
+      min = 2;
+    } else {
+      const kids: { m: Move; s: State; h: number }[] = [];
+      for (const m of moves) {
+        const n = place(c, s, m).state;
+        const st = status(c, n);
+        if (st === 'won') {
+          path.push(m);
+          return true;
+        }
+        if (st === 'lost') continue;
+        kids.push({ m, s: n, h: lowerBound(c, n, t) });
+      }
+      kids.sort((a, b) => a.h - b.h);
+      for (const k of kids) {
+        if (1 + k.h > bound) {
+          min = Math.min(min, 1 + k.h);
+          continue;
+        }
+        path.push(k.m);
+        const r = dfs(k.s, bound - 1);
+        if (r === true) return true;
+        path.pop();
+        min = Math.min(min, 1 + r);
+      }
+    }
+    failed.set(key, bound);
+    return min;
+  };
+
+  try {
+    let bound = lowerBound(c, from, t);
+    while (bound !== Infinity && bound <= maxDepth) {
+      const r = dfs(from, bound);
+      if (r === true) return { solvable: true, moves: path.slice(), nodes };
+      bound = r;
+    }
+    return { solvable: false, moves: [], nodes };
+  } catch (e) {
+    if (e instanceof Budget) return { solvable: null, moves: [], nodes };
+    throw e;
+  }
+}
+
+/**
+ * Brute force for tests: breadth-first over every legal move (no pruning, no symmetry, no
+ * heuristic, no hashing). Returns the fewest placements to win, or null if no win exists.
+ */
+export function bruteForce(c: Compiled, maxStates = 2_000_000): number | null {
+  let layer: State[] = [initialState(c)];
+  if (goalMet(c, layer[0].cleared)) return 0;
+  let count = 0;
+  for (let depth = 1; layer.length; depth++) {
+    const next: State[] = [];
+    for (const s of layer)
+      for (const m of legalMoves(c, s)) {
+        const n = place(c, s, m).state;
+        if (++count > maxStates) throw new Error('bruteForce: too many states');
+        const st = status(c, n);
+        if (st === 'won') return depth;
+        if (st === 'playing') next.push(n);
+      }
+    layer = next;
+  }
+  return null;
+}

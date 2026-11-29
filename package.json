@@ -1,7 +1,7 @@
 {
   "name": "hexaggerate",
   "version": "0.1.0",
-  "description": "Hexaggerate: a small game for the web and Android",
+  "description": "Hexaggerate: a hex-stacking puzzle game for Android, iOS and the web",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
@@ -10,17 +10,23 @@
   },
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit -p . && vite build",
     "preview": "vite preview --host",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "npm run build && E2E_NO_BUILD=1 tsx e2e/play.ts && E2E_NO_BUILD=1 tsx e2e/flows.ts && node e2e/webapp.cjs",
+    "levels": "tsx scripts/levels.ts"
   },
   "dependencies": {
+    "@capacitor/core": "8.6.3",
+    "@capacitor/haptics": "8.0.2",
+    "@capacitor/preferences": "8.0.1",
+    "@capacitor/status-bar": "8.0.4",
     "phaser": "4.2.1"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
     "playwright": "1.65.1",
-    "sharp": "0.35.6",
+    "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vitest": "5.1.2"
