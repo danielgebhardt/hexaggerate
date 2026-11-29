@@ -380,3 +380,15 @@ export function remaining(c: Compiled, cleared: number[]): { total: number; colo
   const sum = cleared.reduce((a, b) => a + b, 0);
   return { total: Math.max(0, c.goalTotal - sum), colors: c.goalColors.map((n, i) => Math.max(0, n - (cleared[i] ?? 0))) };
 }
+
+/** A stored solution ([slot, q, r] per placement) as moves. */
+export function storedMoves(c: Compiled, sol: [number, number, number][]): Move[] {
+  return sol.map(([slot, q, r]) => {
+    const cell = cellIndex(c, q, r);
+    if (cell < 0) throw new Error(`${c.level.id}: solution cell ${q},${r} is outside the board`);
+    return { slot, cell };
+  });
+}
+
+/** Moves in the stored form ([slot, q, r] per placement). */
+export const toStored = (c: Compiled, moves: Move[]): [number, number, number][] => moves.map((m) => [m.slot, c.cells[m.cell].q, c.cells[m.cell].r]);

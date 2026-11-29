@@ -5,8 +5,7 @@
  * a function of the state (queue position and used tray slots), so a transposition table
  * can simply remember, per state, the largest bound it has already failed under.
  *
- * Heuristic (admissible): no tile can be cleared unless it is on the board (tiles in frozen
- * stacks count as on the board, which only makes the bound weaker), and a colour
+ * Heuristic (admissible): no tile can be cleared unless it is on the board, and a colour
  * only clears in bursts of BURST or more. With k more placements, the stacks you can have
  * placed are limited by the fixed order they arrive in (the current tray in any order, then
  * the queue TRAY at a time): whole groups, plus part of the next one. For each k we try
@@ -14,6 +13,11 @@
  * on the board. A colour with fewer than BURST can't clear anything more. h = the smallest k
  * with a choice that could cover every goal requirement (at least 1 while the goal isn't
  * met), or Infinity if even the whole queue can't.
+ *
+ * Frozen stacks: a stack under n layers of ice thaws only after n bursts next to it, and
+ * before anything has thawed every burst is made of never-frozen tiles. So its tiles count
+ * only if the never-frozen tiles (plus those of stacks that could thaw with less ice) could
+ * make n bursts (BURST tiles of one colour each). Where stacks are is still ignored.
  *
  * Pruning, all exact:
  *  - tray slots holding identical stacks are tried once;
@@ -62,6 +66,7 @@ export interface SolverTables {
   /** Cache for lowerBound, keyed by queue position and tray contents. */
   supply: Map<number, SupplyTable>;
   scratch: number[];
+  avail: number[];
 }
 
 const MAX_H = 64;
@@ -85,7 +90,7 @@ export function tables(c: Compiled): SolverTables {
   });
   const texts = [...new Set(c.level.queue)];
   const stackId = c.level.queue.map((st) => texts.indexOf(st));
-  return { zCell, zHeights: MAX_H, zStack, zNext, zCleared, zCrack, zIce, perColor, stackId, supply: new Map(), scratch: Array(c.colors).fill(0) };
+  return { zCell, zHeights: MAX_H, zStack, zNext, zCleared, zCrack, zIce, perColor, stackId, supply: new Map(), scratch: Array(c.colors).fill(0), avail: Array(c.colors).fill(0) };
 }
 
 /** 53-bit transposition key: board (stacks, cracks, ice), queue position, tray contents (as a multiset), cleared counts. */
@@ -204,25 +209,54 @@ export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): 
   const board = t.scratch;
   board.fill(0);
   let boardTotal = 0;
-  for (const st of s.stacks) {
+  // frozen stacks, by ice: their tiles only count once enough bursts are possible to thaw them
+  let frozen: { ice: number; tiles: number[]; total: number }[] | null = null;
+  for (let i = 0; i < s.stacks.length; i++) {
+    const st = s.stacks[i];
+    if (s.ice[i]) {
+      const tiles = Array(C).fill(0);
+      for (let h = 0; h < st.length; h++) tiles[st[h]]++;
+      (frozen ??= []).push({ ice: s.ice[i], tiles, total: st.length });
+      continue;
+    }
     boardTotal += st.length;
-    for (let i = 0; i < st.length; i++) board[st[i]]++;
+    for (let h = 0; h < st.length; h++) board[st[h]]++;
   }
+  frozen?.sort((a, b) => a.ice - b.ice);
+  const avail = t.avail;
   for (let k = 1; k < options.length; k++) {
     for (const v of options[k]) {
+      let total = boardTotal + v[C];
+      for (let col = 0; col < C; col++) avail[col] = board[col] + v[col];
+      if (frozen) {
+        // Before the first stack thaws, every burst is made of tiles that were never frozen;
+        // a stack with ice n needs n bursts next to it first; a thawed stack's tiles can then
+        // help thaw the next. So a stack can only ever thaw if the tiles of the never-frozen
+        // and the earlier-thawed stacks could make n bursts.
+        let bursts = 0;
+        for (let col = 0; col < C; col++) bursts += Math.floor(avail[col] / BURST);
+        for (const f of frozen) {
+          if (f.ice > bursts) break;
+          bursts = 0;
+          for (let col = 0; col < C; col++) {
+            avail[col] += f.tiles[col];
+            bursts += Math.floor(avail[col] / BURST);
+          }
+          total += f.total;
+        }
+      }
       let ok = true;
       let clearable = 0;
       for (let col = 0; col < C; col++) {
-        const avail = board[col] + v[col];
         // a colour clears only in bursts of BURST or more
-        const can = avail >= BURST ? avail : 0;
+        const can = avail[col] >= BURST ? avail[col] : 0;
         if (rem.colors[col] > 0 && can < rem.colors[col]) {
           ok = false;
           break;
         }
         clearable += can;
       }
-      if (ok && Math.min(clearable, boardTotal + v[C]) >= rem.total) return k;
+      if (ok && Math.min(clearable, total) >= rem.total) return k;
     }
   }
   return Infinity;

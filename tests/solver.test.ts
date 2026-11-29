@@ -96,8 +96,12 @@ describe('solver', () => {
       }
       expect(r.solvable, `seed ${seed}`).toBe(true);
       expect(r.moves.length, `seed ${seed}`).toBe(want);
+      // admissible all along an optimal path: h never exceeds the placements still to go
       let s = initialState(c);
-      for (const m of r.moves) s = place(c, s, m).state;
+      for (const [k, m] of r.moves.entries()) {
+        expect(lowerBound(c, s), `seed ${seed} step ${k}`).toBeLessThanOrEqual(want - k);
+        s = place(c, s, m).state;
+      }
       expect(status(c, s)).toBe('won');
       solvable++;
       const k = eventKinds(c, r.moves);
