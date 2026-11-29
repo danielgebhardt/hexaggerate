@@ -1,44 +1,87 @@
 # Hexaggerate
 
-A small game for the web and Android. For now it's a skeleton: a title screen that says "Hexaggerate".
+A hex-stacking puzzle game for Android, iOS and the web (working title). Drop stacks of coloured hexagon tiles on a
+hex board: matching colours flow together, and ten of a colour in a row burst. Every level has a fixed queue of
+stacks, so each one is a real puzzle with a par, proved by a solver.
 
-Source of truth: the home lab's Forgejo (`https://git.lab.dgebhardt.com/daniel/hexaggerate`). Notes for Claude: `CLAUDE.md`.
+Source of truth: the home lab's Forgejo (`https://git.lab.dgebhardt.com/daniel/hexaggerate`). Notes for Claude:
+`CLAUDE.md`.
 
-## Develop (it's a web app)
+## How to play
+
+- The **tray** at the bottom holds 3 stacks. Drag one onto an empty cell (or tap it, then tap a cell). When all 3 are
+  used, the next 3 arrive; the small **next** row shows what's coming.
+- After a stack lands, its neighbours whose **top colour** matches pour their whole top run onto it. A stack that gave
+  its top away shows the colour underneath, which can pull from *its* neighbours in turn: chain reactions.
+- A stack whose top run reaches **10 tiles** bursts and the tiles count toward the level's **goal** (clear N tiles, or
+  N of one colour).
+- You **win** as soon as the goal is met. You **lose** if there's no empty cell left for the tray, or the stacks run
+  out first.
+- **Stars:** 3 if you win within par (the fewest placements possible), 2 within par + 20% (at least +2), else 1.
+  Undo is unlimited but costs a star; restarting forgives it.
+- Every colour has its own symbol on the top tile, so the game never relies on colour alone.
+
+| Level | Name | What's new | Par |
+| --- | --- | --- | --- |
+| 1 | First Stack | Two colours, room to spare: how merges and bursts work | 7 |
+| 2 | Chain Reaction | Three colours; stacks of two colours set off cascades | 11 |
+| 3 | Old Towers | Stacks already on the board, with colours buried inside | 5 |
+| 4 | Yellow Fever | Only yellow counts; three other colours are in the way | 8 |
+| 5 | Tight Squeeze | A bigger board with stone pillars and junk colours that can never burst: room runs out | 11 |
+
+## Run it
 
 You need Node 24 (`.nvmrc`).
 
 ```bash
 npm ci                 # install the exact versions in package-lock.json
 npm run dev            # open the printed URL; use your browser's phone emulation
-npx tsc --noEmit       # typecheck
-npm test               # unit tests (Vitest)
+                       #   ?level=basics-03 opens a level, ?debug shows the diagnostics panel
+npm test               # rules, solver vs brute force, the 5 levels' pars, undo and stars
 npm run build          # typecheck + production build into dist/
-npx playwright install --only-shell chromium   # once: the browser for the web-app check
-node e2e/webapp.cjs    # after a build: installable, service worker, works offline
+npx playwright install --only-shell chromium   # once: the browser for the e2e checks
+npm run e2e            # plays every level with touch drags, UI flows, and the web-app check
+npm run levels         # pars, solver effort and bot win rates per level
 ```
 
-To try it on a phone during development, run `npm run dev` and open the network URL on a phone connected to the same Wi-Fi.
+To try it on a phone during development, run `npm run dev` and open the network URL on a phone on the same network.
+The production build (`dist/`) is an installable web app that works offline (Add to Home Screen / Install app).
 
 ## How it's built
 
 | Piece | Tech |
 | --- | --- |
-| Game engine | [Phaser 4](https://phaser.io) (2D WebGL) |
-| Language / bundler | TypeScript + Vite |
-| Tests | Vitest (logic), Playwright (built web app) |
-| Web app | `scripts/lib/webapp.ts` (Vite plugin): manifest, icons and an offline service worker |
-| Android | Later (with the GitHub copy) |
+| Game engine | [Phaser 4](https://phaser.io) (2D WebGL), everything drawn with Graphics |
+| Language / bundler | TypeScript + Vite; scripts run with tsx |
+| Sound | Synthesised with WebAudio (no audio files) |
+| Saving, haptics | Capacitor Preferences / Haptics web fallbacks (localStorage, `navigator.vibrate`) |
+| Web app | `scripts/lib/webapp.ts`: manifest, icons drawn in code, offline service worker |
+| Tests | Vitest (rules, solver, levels), Playwright (touch playthroughs at Pixel 7 size, web app) |
+| Android, iOS | Capacitor, in a later pull request |
 
 ```
 src/
-  core/        pure game logic, no Phaser (easy to test)
-  scenes/      Phaser scenes (Title)
-  ui/          layout helpers (screen units, safe areas)
-  theme.ts     colours and font
-  main.ts      boots Phaser, registers the service worker
-tests/         unit tests
-scripts/lib/   build helpers: web-app plugin, icon rendering
-assets/        icon.svg, the source of every app icon (placeholder)
-e2e/webapp.cjs checks the built web app: installable, service worker, works offline, title screen shows
+  core/          pure rules, no Phaser (unit-tested)
+    hex.ts         axial hex maths (pointy-top)
+    engine.ts      board, tray, resolve (pours and bursts), goals, win/loss
+    solver.ts      exact IDA* solver for par
+    players.ts     random and greedy bots for the level report
+    session.ts     undo and stars
+  levels/        the hand-made levels (TypeScript data)
+  game/          Phaser side: scenes (menu, levels, play), drawing, palette, audio, save, platform, debug panel
+    feel.ts        every animation timing, named
+  name.ts        the display name
+scripts/
+  levels.ts      the level report
+  lib/           web-app plugin and icon rasteriser
+tests/           Vitest
+e2e/             play.ts, flows.ts (Playwright, real touches), webapp.cjs (installable/offline)
 ```
+
+### Why par is exact
+
+`src/core/solver.ts` searches placement sequences with iterative deepening, pruned by a lower bound that can never
+overestimate: a tile can only burst if it's on the board, a colour only bursts ten at a time, and stacks arrive in a
+fixed order. A transposition table skips positions already ruled out. The tests cross-check it against plain brute
+force on hundreds of tiny boards, and assert each level's par exactly. The bound knows nothing about *where* stacks
+go, so the solver is fast only when a level's tile supply is tight; `npm run levels` shows how hard it worked.
