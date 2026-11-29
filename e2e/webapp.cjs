@@ -2,8 +2,8 @@
  * Checks the built web app the way a sub-path host (such as GitHub Pages) serves it: dist/ under /hexaggerate/.
  *   1. Chrome reports no installability errors (manifest, icons, service worker).
  *   2. After a reload, the service worker controls the page.
- *   3. Offline (context.setOffline), a reload still boots the game and shows the title screen
- *      ("Hexaggerate", drawn on screen).
+ *   3. Offline (context.setOffline), a reload still boots the game and the menu shows the
+ *      game's name (drawn on screen); a level opens offline too.
  *   4. No page errors along the way.
  *
  * Usage: npm run build && node e2e/webapp.cjs
@@ -18,7 +18,8 @@ const path = require('node:path');
 const os = require('node:os');
 
 const REPO = 'hexaggerate';
-const TITLE = 'Hexaggerate';
+// the display name lives in src/name.ts (GAME_NAME)
+const TITLE = /GAME_NAME = '([^']+)'/.exec(fs.readFileSync(path.join(__dirname, '..', 'src', 'name.ts'), 'utf8'))[1];
 const DIST = path.join(__dirname, '..', 'dist');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 
@@ -64,7 +65,7 @@ const fail = (msg) => {
   const page = context.pages()[0] || (await context.newPage());
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const booted = () => page.waitForFunction(() => window.__game && window.__game.scene.isActive('Title'), null, { timeout: 15000 });
+  const booted = () => page.waitForFunction(() => window.__hex && window.__hex.game.scene.isActive('menu'), null, { timeout: 15000 });
 
   try {
     await page.goto(url);
@@ -89,18 +90,20 @@ const fail = (msg) => {
     await page.reload();
     await booted();
     console.log('ok: game boots offline');
-    const title = await page.evaluate(() => {
-      const t = window.__game.scene.getScene('Title').title;
+    const title = await page.evaluate((name) => {
+      const game = window.__hex.game;
+      const t = game.scene.getScene('menu').children.list.find((o) => o.type === 'Text' && o.text === name);
       if (!t) return null;
       const b = t.getBounds();
-      const W = window.__game.scale.width;
-      const H = window.__game.scale.height;
-      return { text: t.text, visible: t.visible && t.alpha > 0, onScreen: b.width > 0 && b.left >= 0 && b.right <= W && b.top >= 0 && b.bottom <= H };
-    });
-    if (!title || title.text !== TITLE || !title.visible || !title.onScreen) fail(`title screen not shown: ${JSON.stringify(title)}`);
-    else console.log(`ok: title screen shows "${title.text}" offline`);
+      return { text: t.text, visible: t.visible && t.alpha > 0, onScreen: b.width > 0 && b.left >= 0 && b.right <= game.scale.width && b.top >= 0 && b.bottom <= game.scale.height };
+    }, TITLE);
+    if (!title || title.text !== TITLE || !title.visible || !title.onScreen) fail(`menu does not show the name: ${JSON.stringify(title)}`);
+    else console.log(`ok: the menu shows "${title.text}" offline`);
     const docTitle = await page.title();
     if (docTitle !== TITLE) fail(`document title is ${JSON.stringify(docTitle)}`);
+    await page.goto(`${url}?level=basics-01`);
+    await page.waitForFunction(() => window.__hex && window.__hex.play && window.__hex.play.info().id === 'basics-01', null, { timeout: 15000 });
+    console.log('ok: a level opens offline');
 
     // 4. Page errors
     if (errors.length) fail(`page errors: ${errors.join(' | ')}`);

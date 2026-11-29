@@ -613,13 +613,13 @@ export class PlayScene extends Phaser.Scene {
     const { L } = this;
     const u = L.u;
     const w = Math.min(L.w - 40 * u, 340 * u);
-    const h = 250 * u;
+    const h = 300 * u;
     const m = modal(this, L, w, h);
     const p = panelOf(m);
     p.add(text(this, 0, -h / 2 + 40 * u, this.level.name, 24 * u, UI.accent));
     p.add(text(this, 0, -h / 2 + 78 * u, this.goalLine(), 17 * u));
-    p.add(text(this, 0, -h / 2 + 108 * u, `in ${this.level.par} placements for 3 stars`, 13 * u, UI.textDim, { bold: false }));
-    p.add(text(this, 0, 4 * u, this.level.tip, 14 * u, UI.text, { bold: false, wrap: w - 40 * u }));
+    p.add(text(this, 0, -h / 2 + 104 * u, `in ${this.level.par} placements for 3 stars`, 13 * u, UI.textDim, { bold: false }));
+    p.add(text(this, 0, -h / 2 + 128 * u, this.level.tip, 14 * u, UI.text, { bold: false, wrap: w - 40 * u, origin: [0.5, 0] }));
     const play = button(this, 0, h / 2 - 42 * u, 150 * u, 52 * u, { icon: 'play', label: 'Play', fill: 0x2f9e6b, fillLight: 0x46c48a }, () =>
       this.closeOverlay(),
     );
