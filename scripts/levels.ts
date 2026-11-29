@@ -7,7 +7,8 @@
  *   npm run levels -- --board      # also print the board and the solution
  */
 import { compile, formatStack, initialState, place, status } from '../src/core/engine';
-import { winCount } from '../src/core/players';
+import { playOnce, winCount } from '../src/core/players';
+import { mulberry32 } from '../src/core/rng';
 import { solve } from '../src/core/solver';
 import { LEVELS } from '../src/levels';
 
@@ -30,6 +31,27 @@ for (const level of todo) {
       `${r.nodes} nodes ${(ms / 1000).toFixed(2)}s | ${open} open cells, queue ${level.queue.length} stacks ${JSON.stringify(tiles)} | ` +
       `random ${winCount(c, 'random')}/200, greedy ${winCount(c, 'greedy')}/200`,
   );
+  // how the greedy bot loses, and the longest cascade (events from one placement) in the solution
+  let full = 0;
+  let out = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const g = playOnce(c, 'greedy', mulberry32(seed));
+    if (g.won) continue;
+    let st = initialState(c);
+    for (const m of g.moves) st = place(c, st, m).state;
+    if (st.tray.some((q) => q >= 0)) full++;
+    else out++;
+  }
+  let longest = 0;
+  if (r.solvable) {
+    let st = initialState(c);
+    for (const m of r.moves) {
+      const res = place(c, st, m);
+      longest = Math.max(longest, res.events.length);
+      st = res.state;
+    }
+  }
+  console.log(`  greedy losses: ${full} board full, ${out} queue used up | longest cascade in the solution: ${longest} events`);
   if (board && r.solvable) {
     let s = initialState(c);
     for (const m of r.moves) {

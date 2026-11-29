@@ -149,27 +149,44 @@ export const totalRuns = (stacks: number[][]) => stacks.reduce((a, st) => a + ru
  * Every pour joins two runs into one and every burst removes one, so the total number of
  * runs on the board strictly falls with each event: resolve always ends.
  */
+// Worklist buffers for resolve, reused across calls (resolve never re-enters itself).
+let work = new Int32Array(64);
+let queued = new Uint8Array(64);
+
 export function resolve(c: Compiled, stacks: number[][], cleared: number[], placed: number): GameEvent[] {
   const events: GameEvent[] = [];
-  const work = [placed];
-  const queued = new Set(work);
-  while (work.length) {
-    const x = work.shift()!;
-    queued.delete(x);
+  // the worklist is a ring buffer: a cell is on it at most once at a time, so n slots suffice
+  const n = c.cells.length;
+  if (work.length < n) {
+    work = new Int32Array(n);
+    queued = new Uint8Array(n);
+  }
+  queued.fill(0, 0, n);
+  let head = 0;
+  let size = 1;
+  work[0] = placed;
+  queued[placed] = 1;
+  while (size) {
+    const x = work[head];
+    head = head + 1 === n ? 0 : head + 1;
+    size--;
+    queued[x] = 0;
     const sx = stacks[x];
     if (!sx.length) continue;
-    const color = top(sx);
-    for (const n of c.nb[x]) {
-      if (n < 0) continue;
-      const sn = stacks[n];
-      if (!sn.length || top(sn) !== color) continue;
+    const color = sx[sx.length - 1];
+    const nb = c.nb[x];
+    for (let d = 0; d < nb.length; d++) {
+      const nn = nb[d];
+      if (nn < 0) continue;
+      const sn = stacks[nn];
+      if (!sn.length || sn[sn.length - 1] !== color) continue;
       const count = topRun(sn);
       sn.length -= count;
       for (let k = 0; k < count; k++) sx.push(color);
-      events.push({ type: 'pour', from: n, to: x, color, count });
-      if (!queued.has(n)) {
-        work.push(n);
-        queued.add(n);
+      events.push({ type: 'pour', from: nn, to: x, color, count });
+      if (!queued[nn]) {
+        queued[nn] = 1;
+        work[(head + size++) % n] = nn;
       }
     }
     const run = topRun(sx);
@@ -177,9 +194,9 @@ export function resolve(c: Compiled, stacks: number[][], cleared: number[], plac
       sx.length -= run;
       cleared[color] += run;
       events.push({ type: 'burst', cell: x, color, count: run });
-      if (!queued.has(x)) {
-        work.push(x);
-        queued.add(x);
+      if (!queued[x]) {
+        queued[x] = 1;
+        work[(head + size++) % n] = x;
       }
     }
   }

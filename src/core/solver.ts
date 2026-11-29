@@ -52,6 +52,11 @@ export interface SolverTables {
   zCleared: Uint32Array;
   /** perColor[q][col]: tiles of colour col in queue stack q. */
   perColor: number[][];
+  /** stackId[q]: the same id for queue stacks with the same contents. */
+  stackId: number[];
+  /** Cache for lowerBound, keyed by queue position and tray contents. */
+  supply: Map<number, SupplyTable>;
+  scratch: number[];
 }
 
 const MAX_H = 64;
@@ -70,7 +75,9 @@ export function tables(c: Compiled): SolverTables {
     for (const x of st) a[x]++;
     return a;
   });
-  return { zCell, zHeights: MAX_H, zStack, zNext, zCleared, perColor };
+  const texts = [...new Set(c.level.queue)];
+  const stackId = c.level.queue.map((st) => texts.indexOf(st));
+  return { zCell, zHeights: MAX_H, zStack, zNext, zCleared, perColor, stackId, supply: new Map(), scratch: Array(c.colors).fill(0) };
 }
 
 /** 53-bit transposition key: board, queue position, tray contents (as a multiset), cleared counts. */
@@ -105,22 +112,32 @@ export function hashState(c: Compiled, t: SolverTables, s: State): number {
   return (hi & 0x1fffff) * 4294967296 + (lo >>> 0);
 }
 
-/** Fewest more placements that could possibly meet the goal (see the file comment). */
-export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): number {
-  if (goalMet(c, s.cleared)) return 0;
-  const rem = remaining(c, s.cleared);
-  const C = c.colors;
-  // arrival order: current tray (choose freely), then groups of TRAY
+interface SupplyTable {
+  /** best[col][k]: most tiles of colour col that k more placements can add. */
+  best: number[][];
+  /** total[k]: most tiles in total that k more placements can add. */
+  total: number[];
+  maxK: number;
+}
+
+/**
+ * What k more placements can bring, which depends only on the tray's contents and the
+ * queue position (cached per solve).
+ */
+function supply(c: Compiled, t: SolverTables, s: State): SupplyTable {
+  // key: queue position plus the tray's stacks as a sorted multiset of stack ids
+  const ids = s.tray.filter((q) => q >= 0).map((q) => t.stackId[q]).sort((a, b) => a - b);
+  let key = s.next;
+  for (const id of ids) key = key * 64 + id + 1;
+  for (let k = ids.length; k < TRAY; k++) key *= 64;
+  const hit = t.supply.get(key);
+  if (hit) return hit;
   const groups: number[][] = [s.tray.filter((q) => q >= 0)];
   for (let k = s.next; k < c.queue.length; k += TRAY) {
     const g: number[] = [];
     for (let j = k; j < Math.min(k + TRAY, c.queue.length); j++) g.push(j);
     groups.push(g);
   }
-  const maxK = groups.reduce((a, g) => a + g.length, 0);
-  // best[col][k]: most tiles of col that k more placements can add
-  const best: number[][] = [];
-  const total: number[] = [];
   const bestOf = (value: (q: number) => number): number[] => {
     const out = [0];
     let base = 0;
@@ -135,23 +152,38 @@ export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): 
     }
     return out;
   };
-  for (let col = 0; col < C; col++) best.push(bestOf((q) => t.perColor[q][col]));
-  const tot = bestOf((q) => c.queue[q].length);
-  for (let k = 0; k <= maxK; k++) total.push(tot[k]);
-  const board: number[] = Array(C).fill(0);
+  const best: number[][] = [];
+  for (let col = 0; col < c.colors; col++) best.push(bestOf((q) => t.perColor[q][col]));
+  const total = bestOf((q) => c.queue[q].length);
+  const table = { best, total, maxK: total.length - 1 };
+  t.supply.set(key, table);
+  return table;
+}
+
+/** Fewest more placements that could possibly meet the goal (see the file comment). */
+export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): number {
+  if (goalMet(c, s.cleared)) return 0;
+  const rem = remaining(c, s.cleared);
+  const C = c.colors;
+  const { best, total, maxK } = supply(c, t, s);
+  const board = t.scratch;
+  board.fill(0);
   let boardTotal = 0;
   for (const st of s.stacks) {
     boardTotal += st.length;
-    for (const x of st) board[x]++;
+    for (let i = 0; i < st.length; i++) board[st[i]]++;
   }
   for (let k = 1; k <= maxK; k++) {
     let ok = true;
     let clearable = 0;
-    for (let col = 0; col < C && ok; col++) {
+    for (let col = 0; col < C; col++) {
       const avail = board[col] + best[col][k];
       // a colour clears only in bursts of BURST or more
       const can = avail >= BURST ? avail : 0;
-      if (rem.colors[col] > 0 && can < rem.colors[col]) ok = false;
+      if (rem.colors[col] > 0 && can < rem.colors[col]) {
+        ok = false;
+        break;
+      }
       clearable += can;
     }
     if (!ok) continue;
