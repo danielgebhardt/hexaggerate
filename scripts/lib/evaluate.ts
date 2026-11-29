@@ -80,7 +80,10 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
   e.greedy = winCount(c, 'greedy');
   const tier = TIERS[spec.tier];
   if (!opts.full && !within(e.greedy, tier.greedy)) return { ...e, reject: `greedy ${e.greedy}` };
-  if (!opts.full && !within(e.random, tier.random)) return { ...e, reject: `random ${e.random}` };
+  // On the big board (radius 3) random play scatters stacks over 37 cells and almost never
+  // wins, whatever the level: there only greedy measures difficulty, and random just has a cap.
+  const randomRange: Range = spec.radius === 3 ? [0, tier.random[1]] : tier.random;
+  if (!opts.full && !within(e.random, randomRange)) return { ...e, reject: `random ${e.random}` };
   const t0 = performance.now();
   const r = solve(c, s0, { maxNodes: opts.maxNodes ?? 250_000 });
   e.ms = Math.round(performance.now() - t0);

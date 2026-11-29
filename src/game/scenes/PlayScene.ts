@@ -513,7 +513,7 @@ export class PlayScene extends Phaser.Scene {
         (async () => {
           if (!hits.length) return;
           await this.wait(FEEL.HIT_DELAY_MS);
-          if (gen === this.gen) await Promise.all(hits.map((h) => this.playHit(h, gen)));
+          if (gen === this.gen) await Promise.all(hits.map((h) => this.playHit(h)));
         })(),
       ]);
       await this.wait(FEEL.EVENT_GAP_MS);
@@ -597,7 +597,7 @@ export class PlayScene extends Phaser.Scene {
   }
 
   /** A crack off a stone, or a layer off a frozen stack: a small effect, a sound, a haptic. */
-  private async playHit(e: CrackEvent | ThawEvent, gen: number) {
+  private async playHit(e: CrackEvent | ThawEvent) {
     const i = e.cell;
     const p = this.cellXY(i);
     const u = this.L.u;
@@ -651,7 +651,6 @@ export class PlayScene extends Phaser.Scene {
       await this.tween({ targets: shell, scaleX: 1.3, scaleY: 1.3, alpha: 0, duration: FEEL.THAW_MS, ease: 'Cubic.easeOut' });
     }
     shell.destroy();
-    if (gen !== this.gen) return;
   }
 
   /** Small hexagonal chips flying out from (x, y) and falling (stone rubble, ice shards). */
