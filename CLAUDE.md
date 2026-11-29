@@ -43,8 +43,8 @@
     size, the drawn board checked after every drag: a win at par with 3 stars), `e2e/flows.ts` (undo, restart,
     snap-back, tap to place, a loss, a stone breaking, a stack thawing, undo across both) and `node e2e/webapp.cjs`
     (installable, service worker, offline). The sample: the first level of each set, every level that introduces
-    something, every fifth level. `npm run e2e:all` plays all 74. `npx tsx e2e/play.ts basics-02 --shots` runs one
-    level and saves screenshots to `e2e/shots/` (gitignored).
+    something, every fifth level (22 levels). About 9 minutes. `npm run e2e:all` plays all 74 (about 30 minutes).
+    `npx tsx e2e/play.ts basics-02 --shots` runs one level and saves screenshots to `e2e/shots/` (gitignored).
   - `npm run levels`: per level, the solver's par and effort, random/greedy bot wins out of 200, how greedy loses,
     and the obstacle audit (not asserted). `-- --md` prints a markdown table.
   - `npm run levels:verify`: re-proves every par with the solver and replays every stored solution (npm test
