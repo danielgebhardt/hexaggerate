@@ -522,6 +522,7 @@ export class PlayScene extends Phaser.Scene {
       await Promise.all(hops);
       return;
     }
+    if (e.type !== 'burst') return;
     // burst
     const st = this.display[e.cell];
     const n = st.length;

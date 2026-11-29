@@ -5,7 +5,8 @@
  * a function of the state (queue position and used tray slots), so a transposition table
  * can simply remember, per state, the largest bound it has already failed under.
  *
- * Heuristic (admissible): no tile can be cleared unless it is on the board, and a colour
+ * Heuristic (admissible): no tile can be cleared unless it is on the board (tiles in frozen
+ * stacks count as on the board, which only makes the bound weaker), and a colour
  * only clears in bursts of BURST or more. With k more placements, the stacks you can have
  * placed are limited by the fixed order they arrive in (the current tray in any order, then
  * the queue TRAY at a time): whole groups, plus part of the next one. For each k we try
@@ -23,7 +24,7 @@
  */
 import { type Compiled, type State, goalMet, initialState, legalMoves, place, remaining, status, top, topRun } from './engine';
 import { mulberry32 } from './rng';
-import { BURST, type Move, TRAY } from './types';
+import { BURST, MAX_HOLD, type Move, TRAY } from './types';
 
 export interface SolveOptions {
   /** Give up after expanding this many nodes (default 5,000,000). */
@@ -51,6 +52,9 @@ export interface SolverTables {
   zStack: Map<string, [number, number]>;
   zNext: Uint32Array;
   zCleared: Uint32Array;
+  /** Obstacle keys: [cell][count 1..MAX_HOLD], for cracks and for ice, two 32-bit halves. */
+  zCrack: Uint32Array;
+  zIce: Uint32Array;
   /** perColor[q][col]: tiles of colour col in queue stack q. */
   perColor: number[][];
   /** stackId[q]: the same id for queue stacks with the same contents. */
@@ -71,6 +75,9 @@ export function tables(c: Compiled): SolverTables {
   for (const st of c.level.queue) if (!zStack.has(st)) zStack.set(st, [r32(), r32()]);
   const zNext = new Uint32Array((c.queue.length + 1) * 2).map(r32);
   const zCleared = new Uint32Array(c.colors * MAX_CLEARED * 2).map(r32);
+  // drawn after the older tables, so levels without obstacles hash exactly as before
+  const zCrack = new Uint32Array(c.cells.length * (MAX_HOLD + 1) * 2).map(r32);
+  const zIce = new Uint32Array(c.cells.length * (MAX_HOLD + 1) * 2).map(r32);
   const perColor = c.queue.map((st) => {
     const a = Array(c.colors).fill(0);
     for (const x of st) a[x]++;
@@ -78,10 +85,10 @@ export function tables(c: Compiled): SolverTables {
   });
   const texts = [...new Set(c.level.queue)];
   const stackId = c.level.queue.map((st) => texts.indexOf(st));
-  return { zCell, zHeights: MAX_H, zStack, zNext, zCleared, perColor, stackId, supply: new Map(), scratch: Array(c.colors).fill(0) };
+  return { zCell, zHeights: MAX_H, zStack, zNext, zCleared, zCrack, zIce, perColor, stackId, supply: new Map(), scratch: Array(c.colors).fill(0) };
 }
 
-/** 53-bit transposition key: board, queue position, tray contents (as a multiset), cleared counts. */
+/** 53-bit transposition key: board (stacks, cracks, ice), queue position, tray contents (as a multiset), cleared counts. */
 export function hashState(c: Compiled, t: SolverTables, s: State): number {
   let hi = 0;
   let lo = 0;
@@ -94,6 +101,19 @@ export function hashState(c: Compiled, t: SolverTables, s: State): number {
       lo ^= t.zCell[k + 1];
     }
   }
+  if (c.obstacles)
+    for (let i = 0; i < s.stacks.length; i++) {
+      if (s.cracks[i]) {
+        const k = (i * (MAX_HOLD + 1) + s.cracks[i]) * 2;
+        hi ^= t.zCrack[k];
+        lo ^= t.zCrack[k + 1];
+      }
+      if (s.ice[i]) {
+        const k = (i * (MAX_HOLD + 1) + s.ice[i]) * 2;
+        hi ^= t.zIce[k];
+        lo ^= t.zIce[k + 1];
+      }
+    }
   // tray: a sum, so the slot order doesn't matter
   let th = 0;
   let tl = 0;
@@ -208,11 +228,11 @@ export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): 
   return Infinity;
 }
 
-/** Could placing `stack` on `cell` set off any event at all? */
+/** Could placing `stack` on `cell` set off any event at all? (Frozen neighbours never pour.) */
 function canReact(c: Compiled, s: State, stack: number[], cell: number): boolean {
   if (topRun(stack) >= BURST) return true;
   const col = top(stack);
-  for (const n of c.nb[cell]) if (n >= 0 && s.stacks[n].length && top(s.stacks[n]) === col) return true;
+  for (const n of c.nb[cell]) if (n >= 0 && !s.ice[n] && s.stacks[n].length && top(s.stacks[n]) === col) return true;
   return false;
 }
 
@@ -267,7 +287,7 @@ export function solve(c: Compiled, from: State = initialState(c), opts: SolveOpt
         if (st === 'lost') continue;
         // most promising first: clears, then merges, then next to its own colour
         let score = 0;
-        for (const e of events) score += e.type === 'burst' ? e.count * 100 : e.count * 10;
+        for (const e of events) score += e.type === 'burst' ? e.count * 100 : e.type === 'pour' ? e.count * 10 : 30;
         if (!events.length) score += touching(c, s, c.queue[s.tray[m.slot]], m.cell);
         kids.push({ m, s: n, h: lowerBound(c, n, t), score });
       }
