@@ -3,11 +3,34 @@
 _Created from the home lab's `app-template` (home-lab runbook 07 §16). Replace the placeholders as the project takes shape._
 
 ## About
-- What it is, who uses it: _fill in_.
+- What it is, who uses it: a small game for the web (installable, offline web app) and Android. So far only the
+  skeleton exists: a title screen that says "Hexaggerate". The game itself is still to be described.
 - Source of truth: the lab's Forgejo, `https://git.lab.dgebhardt.com/daniel/hexaggerate` (private).
 
 ## Stack and commands
-- _Fill in: language, framework, how to install, test, build, run._
+- Same stack as our game sortymcsortsort: TypeScript, [Phaser 4](https://phaser.io), Vite, Vitest; Playwright for the
+  web-app check. Node 24 (`.nvmrc`). Every dependency is pinned to an exact version (`.npmrc` has `save-exact=true`);
+  `playwright` must stay an exact dev dependency.
+- Not here yet, on purpose: the Android wrapper (Capacitor in sortymcsortsort), iOS, GitHub workflows and releases.
+  They come later with the GitHub copy.
+- Layout: `src/core/` pure logic, no Phaser (unit-tested in `tests/`); `src/scenes/` Phaser scenes (`TitleScene`);
+  `src/ui/layout.ts` screen units and safe areas (`#safe-probe` in `index.html`); `src/theme.ts` colours and font.
+  `src/main.ts` renders at devicePixelRatio, rebuilds scenes on resize, exposes `window.__game` for browser checks,
+  and registers the service worker in production builds only.
+- Web app: `scripts/lib/webapp.ts` (Vite plugin, `enforce: 'post'`) emits `manifest.webmanifest`, the icons and `sw.js`
+  into every build. The service worker precaches every built file, is network-first (4 s timeout) for page loads and
+  cache-first for hashed assets, and deletes old `hex-*` caches. Icons are rendered from `assets/icon.svg` (a
+  placeholder) with `sharp` (`scripts/lib/icons.ts`); nothing generated is committed. Portrait only (manifest).
+- Commands:
+  - `npm ci`: install exactly what `package-lock.json` says (no browsers).
+  - `npm run dev`: dev server on the network (no service worker in dev).
+  - `npx tsc --noEmit`: typecheck.
+  - `npm test`: unit tests (Vitest).
+  - `npm run build`: typecheck, then the production build into `dist/`.
+  - `npx playwright install --only-shell chromium`: once, the browser for the e2e check.
+  - `node e2e/webapp.cjs` (after `npm run build`): serves `dist/` under `/hexaggerate/` and checks Chrome reports no
+    installability errors, the service worker controls the page after a reload, and offline the game boots and shows
+    the title screen. Uses `/opt/pw-browsers/chromium` instead when that exists.
 
 ## Workflow
 - Work on a branch; changes reach `main` through a pull request the owner merges in Forgejo.
