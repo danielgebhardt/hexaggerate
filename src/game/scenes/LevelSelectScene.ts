@@ -98,13 +98,13 @@ export class LevelSelectScene extends Phaser.Scene {
       text(this, tx, y + 50 * u, `${set.blurb} · ${first}–${first + set.size - 1}`, 12 * u, UI.textDim, { origin: [0, 0.5], bold: false });
       if (open) {
         const cleared = clearedCount(s);
-        const bw = cardW - (tx - x0) - 20 * u;
+        const bw = cardW - (tx - x0) - 96 * u;
         g.fillStyle(UI.frameDark, 1);
         g.fillRoundedRect(tx, y + 72 * u, bw, 10 * u, 5 * u);
         g.fillStyle(col.base, 1);
         if (cleared) g.fillRoundedRect(tx, y + 72 * u, Math.max(10 * u, (bw * cleared) / set.size), 10 * u, 5 * u);
         text(this, x0 + cardW - 18 * u, y + 26 * u, `${cleared}/${set.size}`, 15 * u, UI.text, { origin: [1, 0.5] });
-        text(this, x0 + cardW - 18 * u, y + 50 * u, `★ ${setStars(s)}/${set.size * 3}`, 13 * u, UI.accent, { origin: [1, 0.5] });
+        text(this, x0 + cardW - 18 * u, y + 77 * u, `★ ${setStars(s)}/${set.size * 3}`, 13 * u, UI.accent, { origin: [1, 0.5] });
         const hit = this.add.zone(x0 + cardW / 2, y + cardH / 2, cardW, cardH).setInteractive();
         hit.on('pointerup', (p: Phaser.Input.Pointer) => this.isTap(p, u) && this.scene.restart({ set: s }));
       } else {

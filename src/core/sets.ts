@@ -14,9 +14,9 @@ export interface SetDef {
 }
 
 export const SETS: SetDef[] = [
-  { key: 'basics', name: 'Basics', blurb: 'Stack, pour and burst', size: 24 },
-  { key: 'crack', name: 'Cracked Stone', blurb: 'Bursts break the stone and make room', size: 25, introduces: 'cracked' },
-  { key: 'ice', name: 'Deep Freeze', blurb: 'Bursts thaw frozen stacks', size: 25, introduces: 'frozen' },
+  { key: 'basics', name: 'Basics', blurb: 'Stack, pour, burst', size: 24 },
+  { key: 'crack', name: 'Cracked Stone', blurb: 'Bursts break stone', size: 25, introduces: 'cracked' },
+  { key: 'ice', name: 'Deep Freeze', blurb: 'Bursts thaw ice', size: 25, introduces: 'frozen' },
 ];
 
 export const TOTAL_LEVELS = SETS.reduce((a, s) => a + s.size, 0);
