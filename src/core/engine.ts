@@ -215,11 +215,6 @@ export function resolve(c: Compiled, b: Board, placed: number): GameEvent[] {
   let size = 1;
   work[0] = placed;
   queued[placed] = 1;
-  const push = (i: number) => {
-    if (queued[i]) return;
-    queued[i] = 1;
-    work[(head + size++) % n] = i;
-  };
   while (size) {
     const x = work[head];
     head = head + 1 === n ? 0 : head + 1;
@@ -238,7 +233,10 @@ export function resolve(c: Compiled, b: Board, placed: number): GameEvent[] {
       sn.length -= count;
       for (let k = 0; k < count; k++) sx.push(color);
       events.push({ type: 'pour', from: nn, to: x, color, count });
-      push(nn);
+      if (!queued[nn]) {
+        queued[nn] = 1;
+        work[(head + size++) % n] = nn;
+      }
     }
     const run = topRun(sx);
     if (run >= BURST) {
@@ -256,8 +254,16 @@ export function resolve(c: Compiled, b: Board, placed: number): GameEvent[] {
             if (!ice[nn]) thawed |= 1 << d;
           }
         }
-      push(x);
-      for (let d = 0; thawed; d++, thawed >>= 1) if (thawed & 1) push(nb[d]);
+      if (!queued[x]) {
+        queued[x] = 1;
+        work[(head + size++) % n] = x;
+      }
+      // a thawed stack can't be on the worklist yet (frozen stacks never are)
+      for (let d = 0; thawed; d++, thawed >>= 1)
+        if (thawed & 1) {
+          queued[nb[d]] = 1;
+          work[(head + size++) % n] = nb[d];
+        }
     }
   }
   return events;
