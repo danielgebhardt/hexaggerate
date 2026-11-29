@@ -46,6 +46,8 @@ export interface Spec {
   frozen?: { n: Range; ice: Range; size: Range };
   /** Accepted par. */
   par: Range;
+  /** A teaching level: the solution must break a stone / thaw a stack before its last placement. */
+  teach?: boolean;
   /** Solver node budget for proving par (default 250k, about a second). */
   budget?: number;
 }

@@ -52,6 +52,8 @@ export interface Eval {
   broke?: number;
   thawed?: number;
   hits?: number;
+  /** The placement (1-based) whose cascade first breaks a stone or thaws a stack. */
+  firstFree?: number;
   /** Open cells at the start, queue stacks. */
   open?: number;
   stacks?: number;
@@ -94,13 +96,16 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
   // what the solution does
   let s = s0;
   e.longest = e.broke = e.thawed = e.hits = 0;
-  for (const m of r.moves) {
+  for (const [k, m] of r.moves.entries()) {
     const res = place(c, s, m);
     e.longest = Math.max(e.longest, res.events.length);
     for (const ev of res.events)
       if (ev.type === 'crack' || ev.type === 'thaw') {
         e.hits++;
-        if (!ev.left) ev.type === 'crack' ? e.broke++ : e.thawed++;
+        if (!ev.left) {
+          ev.type === 'crack' ? e.broke++ : e.thawed++;
+          e.firstFree ??= k + 1;
+        }
       }
     s = res.state;
   }
@@ -134,5 +139,7 @@ export function unusedObstacle(spec: Spec, e: Eval): string | null {
   // in levels that mix in cracked stone with ice, the ice is the theme: the wall must still matter (audit)
   if (spec.cracked && !spec.frozen && !e.broke) return 'the solution breaks no stone';
   if (spec.frozen && !e.thawed) return 'the solution thaws no stack';
+  // a teaching level shows what happens next: the player keeps playing after the first one
+  if (spec.teach && (e.firstFree === undefined || e.firstFree >= e.par!)) return 'the obstacle only opens on the winning placement';
   return null;
 }

@@ -129,7 +129,7 @@ export const SPECS: Spec[] = [
   spec('basics-24', 5, exam, 'Final Exam', 'Towers, junk and very little room: everything you have learned so far.'),
 
   // set 2: Cracked Stone (levels 25–49)
-  spec('crack-01', 0, crackEasy, 'First Crack', 'Cracked stone breaks when a stack beside it bursts. Broken stone is room to build on.'),
+  spec('crack-01', 0, { ...crackEasy, teach: true }, 'First Crack', 'Cracked stone breaks when a stack beside it bursts. Broken stone is room to build on.'),
   spec('crack-02', 1, { ...crackEasy, goalShare: 0.5 }, 'Breakthrough', 'Burst right beside the stone to break it. The room you win back is yours.'),
   spec('crack-03', 1, { ...crackEasy, goalShare: 0.5, ...crack([12, 12], [1, 2]) }, 'Double Crack', 'Some stone has two cracks: it takes two bursts beside it to break.'),
   spec('crack-04', 2, crackDuo, 'Quarry', 'Three colours and a wall of cracked stone. Break it before you run out of room.'),
@@ -156,7 +156,7 @@ export const SPECS: Spec[] = [
   spec('crack-25', 5, { ...crackWall, colors: 'OSPY', bursts: [1, 1], slack: [2, 6], goalShare: 0.65, ...crack([10, 12], [1, 3]) }, 'Stonebreaker', 'Stone up to three cracks thick, junk and four colours: all you have learned about stone.'),
 
   // set 3: Deep Freeze (levels 50–74)
-  spec('ice-01', 0, iceEasy, 'Thin Ice', 'Frozen stacks can’t pour or be poured on. A burst beside one breaks the ice and sets it free.'),
+  spec('ice-01', 0, { ...iceEasy, teach: true }, 'Thin Ice', 'Frozen stacks can’t pour or be poured on. A burst beside one breaks the ice and sets it free.'),
   spec('ice-02', 1, iceEasy, 'Meltwater', 'A thawed stack joins in at once: it pulls its matching neighbours.'),
   spec('ice-03', 1, { ...iceEasy, ...ice([2, 3], [1, 2]) }, 'Thick Ice', 'Thicker ice needs more bursts. Each burst beside it takes one layer off.'),
   spec('ice-04', 2, iceDuo, 'Cold Snap', 'Three colours and frozen stacks. Burst beside the ice to get its tiles back.'),

@@ -6,6 +6,7 @@
  *   npx tsx scripts/generate.ts --tries 120 --want 4  # seeds per slot, stop a slot at 4 keepers
  *   npx tsx scripts/generate.ts --threads 2           # worker threads (default 2: shared CPU)
  *   npx tsx scripts/generate.ts --select              # only choose from the candidates so far
+ *   npx tsx scripts/generate.ts --select --pick ice-01=832252348   # choose this keeper for a slot
  *
  * For each slot it builds candidates from the slot's spec, one seed each, in worker threads
  * (round-robin over the slots), and keeps a candidate only if
@@ -137,10 +138,12 @@ function score(spec: Spec, e: Eval): number {
   const t = tierTarget(spec.tier);
   let s = Math.abs(e.greedy! - t.greedy) / 40 + Math.abs(Math.log((e.random! + 1) / (t.random + 1)));
   s += (e.nodes! / 250_000) * 0.5;
+  // obstacles that change par are the strongest kind of mattering
+  s -= 0.3 * (e.audit ?? []).filter((a) => a.why === 'par').length;
   return s;
 }
 
-function select(slots: Spec[], hand: LevelDef[], current: LevelDef[]) {
+function select(slots: Spec[], hand: LevelDef[], current: LevelDef[], picks: Map<string, number>) {
   // levels not being chosen now stay as they are, and new ones must differ from them
   const mine = new Set(slots.map((s) => s.id));
   const chosen: LevelDef[] = [...hand, ...current.filter((l) => !mine.has(l.id))];
@@ -152,7 +155,9 @@ function select(slots: Spec[], hand: LevelDef[], current: LevelDef[]) {
       .filter((r) => usable(spec, r))
       .map((r) => ({ r, s: score(spec, r.eval) }))
       .sort((a, b) => a.s - b.s);
-    const best = cands.find(({ r }) => chosen.every((l) => similarity(l, r.level!) < 0.75));
+    const pick = picks.get(id);
+    const best = pick !== undefined ? cands.find(({ r }) => r.seed === pick) : cands.find(({ r }) => chosen.every((l) => similarity(l, r.level!) < 0.75));
+    if (pick !== undefined && !best) throw new Error(`${id}: no keeper with seed ${pick}`);
     if (!best) {
       console.log(`${id}: no keeper yet (${records(id).length} tried)`);
       const prev = current.find((l) => l.id === id);
@@ -185,7 +190,13 @@ async function main() {
     await generate(slots, Number(arg('--tries') ?? 150), Number(arg('--want') ?? 4), Number(arg('--threads') ?? 2), Number(arg('--budget') ?? 250_000));
   const { HAND } = await import('../src/levels');
   const current: LevelDef[] = readJson(levelsFile, []);
-  const levels = select(slots, HAND, current);
+  const picks = new Map(
+    process.argv
+      .flatMap((a, i) => (process.argv[i - 1] === '--pick' ? [a] : []))
+      .map((a) => a.split('=') as [string, string])
+      .map(([id, seed]) => [id, Number(seed)] as [string, number]),
+  );
+  const levels = select(slots, HAND, current, picks);
   writeFileSync(levelsFile, formatLevels(levels));
   console.log(`wrote ${levels.length} levels to src/levels/levels.json`);
 }
