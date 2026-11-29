@@ -9,6 +9,7 @@ import {
   nextTray,
   parseStack,
   place,
+  potential,
   resolve,
   runs,
   status,
@@ -101,21 +102,151 @@ describe('resolve: hand-worked examples', () => {
   });
 });
 
-/** Random board for the property tests. */
-function randomBoard(seed: number) {
+// Same radius-1 board as above.
+describe('resolve: cracked stone', () => {
+  it('a burst takes one crack off each neighbouring stone; at 0 it breaks into an empty cell', () => {
+    const { c, s, at } = mk({ cracked: [[-1, 0, 1], [1, -1, 2]], start: [[1, 0, 'OOOOO']], queue: ['OOOOO', 'S'], goal: { total: 20 } });
+    expect(legalMoves(c, s).some((m) => m.cell === at(-1, 0))).toBe(false);
+    expect(() => place(c, s, { slot: 0, cell: at(1, -1) })).toThrow(/cracked/);
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([
+      { type: 'pour', from: at(1, 0), to: at(0, 0), color: 0, count: 5 },
+      { type: 'burst', cell: at(0, 0), color: 0, count: 10 },
+      // neighbours in direction order: W (-1,0) breaks, NE (1,-1) keeps one crack
+      { type: 'crack', cell: at(-1, 0), by: at(0, 0), left: 0 },
+      { type: 'crack', cell: at(1, -1), by: at(0, 0), left: 1 },
+    ]);
+    expect(state.cracks[at(-1, 0)]).toBe(0);
+    expect(state.cracks[at(1, -1)]).toBe(1);
+    // the broken stone is an empty cell now; the other is still stone
+    const cells = legalMoves(c, state).map((m) => m.cell);
+    expect(cells).toContain(at(-1, 0));
+    expect(cells).not.toContain(at(1, -1));
+  });
+
+  it('only a burst cracks stone: pours next to it do nothing, and plain stone never cracks', () => {
+    const { c, s, at } = mk({ cracked: [[0, -1, 1]], blocked: [[1, -1]], start: [[1, 0, 'OOO']], queue: ['O'] });
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([{ type: 'pour', from: at(1, 0), to: at(0, 0), color: 0, count: 3 }]);
+    expect(state.cracks[at(0, -1)]).toBe(1);
+  });
+
+  it('cracked stone is not an empty cell: a board of stacks and cracked stone is full (lost)', () => {
+    const { c, s, at } = mk({
+      cracked: [[0, -1, 1], [1, -1, 3]],
+      start: [[-1, 0, 'S'], [1, 0, 'G'], [-1, 1, 'G'], [0, 1, 'S']],
+      queue: ['O', 'O'],
+    });
+    expect(status(c, s)).toBe('playing');
+    const { state } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(status(c, state)).toBe('lost');
+  });
+
+  it('a stone breaking mid-cascade opens a cell that the same cascade leaves empty', () => {
+    // centre bursts O (cracks W), uncovers S, which pulls the S from SW: the broken W stays empty
+    const { c, s, at } = mk({ cracked: [[-1, 0, 1]], start: [[1, 0, 'OOOO'], [-1, 1, 'SS']], queue: ['SOOOOOO'], goal: { total: 30 } });
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([
+      { type: 'pour', from: at(1, 0), to: at(0, 0), color: 0, count: 4 },
+      { type: 'burst', cell: at(0, 0), color: 0, count: 10 },
+      { type: 'crack', cell: at(-1, 0), by: at(0, 0), left: 0 },
+      { type: 'pour', from: at(-1, 1), to: at(0, 0), color: 1, count: 2 },
+    ]);
+    expect(formatStack(state.stacks[at(0, 0)])).toBe('SSS');
+    expect(state.stacks[at(-1, 0)]).toEqual([]);
+    expect(state.cracks[at(-1, 0)]).toBe(0);
+  });
+});
+
+describe('resolve: frozen stacks', () => {
+  it('a frozen stack neither gives nor receives tiles', () => {
+    // E is frozen O under ice: the placed O pulls only from W
+    const { c, s, at } = mk({ frozen: [[1, 0, 'OO', 2]], start: [[-1, 0, 'O']], queue: ['O'] });
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([{ type: 'pour', from: at(-1, 0), to: at(0, 0), color: 0, count: 1 }]);
+    expect(formatStack(state.stacks[at(1, 0)])).toBe('OO');
+    // its cell is taken
+    expect(() => place(c, state, { slot: 0, cell: at(1, 0) })).toThrow();
+  });
+
+  it('each neighbouring burst takes one layer of ice off; at 0 it thaws and pulls straight away', () => {
+    // NW (0,-1) is SS frozen under 1 layer; its E neighbour (1,-1) holds 8 S.
+    // The centre bursts O: the ice breaks, the thawed SS pulls the 8 S, bursts too, and that
+    // burst cracks the stone at (-1,0), a neighbour of (0,-1).
+    const { c, s, at } = mk({
+      frozen: [[0, -1, 'SS', 1]],
+      cracked: [[-1, 0, 1]],
+      start: [[1, 0, 'OOOOO'], [1, -1, 'GSSSSSSSS']],
+      queue: ['OOOOO'],
+      goal: { total: 20 },
+    });
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([
+      { type: 'pour', from: at(1, 0), to: at(0, 0), color: 0, count: 5 },
+      { type: 'burst', cell: at(0, 0), color: 0, count: 10 },
+      // the centre's neighbours in direction order: W (-1,0) is stone, NW (0,-1) is ice
+      { type: 'crack', cell: at(-1, 0), by: at(0, 0), left: 0 },
+      { type: 'thaw', cell: at(0, -1), by: at(0, 0), left: 0 },
+      // worklist now: (1,0) [empty], the centre [empty], then the thawed (0,-1)
+      { type: 'pour', from: at(1, -1), to: at(0, -1), color: 1, count: 8 },
+      { type: 'burst', cell: at(0, -1), color: 1, count: 10 },
+    ]);
+    expect(status(c, state)).toBe('won');
+    expect(state.ice[at(0, -1)]).toBe(0);
+    expect(formatStack(state.stacks[at(1, -1)])).toBe('G');
+  });
+
+  it('two layers of ice need two bursts; until then the stack stays frozen', () => {
+    const { c, s, at } = mk({
+      frozen: [[0, -1, 'O', 2]],
+      start: [[1, 0, 'OOOOO'], [-1, 0, 'OOOOO']],
+      queue: ['OOOOO', 'OOOOOOOOOO', 'S'],
+      goal: { total: 30 },
+    });
+    let r = place(c, s, { slot: 0, cell: at(0, 0) });
+    // the centre pulls from E and W (frozen NW is skipped), bursts 15, ice 2 -> 1
+    expect(r.events).toEqual([
+      { type: 'pour', from: at(1, 0), to: at(0, 0), color: 0, count: 5 },
+      { type: 'pour', from: at(-1, 0), to: at(0, 0), color: 0, count: 5 },
+      { type: 'burst', cell: at(0, 0), color: 0, count: 15 },
+      { type: 'thaw', cell: at(0, -1), by: at(0, 0), left: 1 },
+    ]);
+    expect(r.state.ice[at(0, -1)]).toBe(1);
+    // a 10-run bursts where it lands (the empty centre): the last layer goes, and the
+    // thawed O joins in (nothing next to it matches)
+    r = place(c, r.state, { slot: 1, cell: at(0, 0) });
+    expect(r.events).toEqual([
+      { type: 'burst', cell: at(0, 0), color: 0, count: 10 },
+      { type: 'thaw', cell: at(0, -1), by: at(0, 0), left: 0 },
+    ]);
+    expect(r.state.ice[at(0, -1)]).toBe(0);
+    expect(status(c, r.state)).toBe('playing');
+  });
+});
+
+/** Random board for the property tests; with `obstacles`, also cracked stone and frozen stacks. */
+function randomBoard(seed: number, obstacles = false) {
   const rng = mulberry32(seed);
   const radius = 2;
   const colors = 'OSG';
   const stack = (max: number) => Array.from({ length: 1 + Math.floor(rng() * max) }, () => colors[Math.floor(rng() * colors.length)]).join('');
   const start: [number, number, string][] = [];
+  const cracked: [number, number, number][] = [];
+  const frozen: [number, number, string, number][] = [];
   const cells = cellsInRadius(radius);
   const free: [number, number][] = [];
   for (const a of cells) {
-    if (rng() < 0.65) start.push([a.q, a.r, stack(9)]);
+    const x = rng();
+    if (obstacles && x < 0.15) cracked.push([a.q, a.r, 1 + Math.floor(rng() * 3)]);
+    else if (obstacles && x < 0.3) frozen.push([a.q, a.r, stack(9), 1 + Math.floor(rng() * 3)]);
+    else if (x < 0.65) start.push([a.q, a.r, stack(9)]);
     else free.push([a.q, a.r]);
   }
-  if (!free.length) start.pop();
-  const level: LevelDef = { id: 'p', name: 'p', tip: '', radius, start, queue: [stack(12)], goal: { total: 999 }, par: 1 };
+  if (!free.length) {
+    const a = start.pop()!;
+    free.push([a[0], a[1]]);
+  }
+  const level: LevelDef = { id: 'p', name: 'p', tip: '', radius, start, cracked, frozen, queue: [stack(12)], goal: { total: 999 }, par: 1 };
   return { level, free };
 }
 
@@ -128,21 +259,52 @@ describe('resolve: properties', () => {
       const s = initialState(c);
       for (const m of legalMoves(c, s)) {
         const { state, events: ev } = place(c, s, m);
-        const board = s.stacks.map((st) => st.slice());
-        board[m.cell] = c.queue[0].slice();
-        let r = totalRuns(board);
+        const board = { stacks: s.stacks.map((st) => st.slice()), cracks: s.cracks.slice(), ice: s.ice.slice() };
+        board.stacks[m.cell] = c.queue[0].slice();
+        let r = totalRuns(board.stacks);
         for (const e of ev) {
           applyEvent(board, e);
-          const now = totalRuns(board);
+          const now = totalRuns(board.stacks);
           expect(now).toBeLessThan(r);
           r = now;
           events++;
         }
         // replaying the events gives exactly the engine's result
-        expect(board).toEqual(state.stacks);
+        expect(board.stacks).toEqual(state.stacks);
       }
     }
     expect(events).toBeGreaterThan(1000);
+  });
+
+  it('with obstacles, every event lowers runs + cracks + ice by exactly 1 (so resolve always ends)', () => {
+    const kinds = { pour: 0, burst: 0, crack: 0, thaw: 0, broke: 0, thawed: 0 };
+    for (let seed = 1; seed <= 2000; seed++) {
+      const { level } = randomBoard(seed, true);
+      const c = compile(level);
+      const s = initialState(c);
+      for (const m of legalMoves(c, s)) {
+        const { state, events: ev } = place(c, s, m);
+        const board = { stacks: s.stacks.map((st) => st.slice()), cracks: s.cracks.slice(), ice: s.ice.slice() };
+        board.stacks[m.cell] = c.queue[0].slice();
+        let p = potential(board);
+        for (const e of ev) {
+          // a frozen stack never pours, receives or bursts; cracked stone holds nothing
+          if (e.type === 'pour') expect(board.ice[e.from] + board.ice[e.to]).toBe(0);
+          if (e.type === 'burst') expect(board.ice[e.cell]).toBe(0);
+          applyEvent(board, e);
+          const now = potential(board);
+          expect(now).toBe(p - 1);
+          p = now;
+          kinds[e.type]++;
+          if (e.type === 'crack' && !e.left) kinds.broke++;
+          if (e.type === 'thaw' && !e.left) kinds.thawed++;
+        }
+        expect(board).toEqual({ stacks: state.stacks, cracks: state.cracks, ice: state.ice });
+        for (let i = 0; i < c.cells.length; i++) if (state.cracks[i]) expect(state.stacks[i]).toEqual([]);
+      }
+    }
+    // the sample must exercise every kind of event, and stones breaking and stacks thawing
+    for (const [k, n] of Object.entries(kinds)) expect(n, k).toBeGreaterThan(10);
   });
 
   it('is deterministic', () => {
@@ -155,10 +317,9 @@ describe('resolve: properties', () => {
       const b = place(c, cloneState(s), { slot: 0, cell });
       expect(b).toEqual(a);
       // and resolve on a fresh copy agrees
-      const board = s.stacks.map((st) => st.slice());
-      board[cell] = c.queue[0].slice();
-      const cleared = s.cleared.slice();
-      expect(resolve(c, board, cleared, cell)).toEqual(a.events);
+      const board = cloneState(s);
+      board.stacks[cell] = c.queue[0].slice();
+      expect(resolve(c, board, cell)).toEqual(a.events);
     }
   });
 });

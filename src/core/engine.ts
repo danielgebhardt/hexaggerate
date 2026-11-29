@@ -7,14 +7,20 @@
  * keeping the old state.
  */
 import { type Axial, DIRS, cellsInRadius } from './hex';
-import { BURST, COLOR_LETTERS, type GameEvent, type LevelDef, type Move, TRAY } from './types';
+import { BURST, COLOR_LETTERS, type GameEvent, type LevelDef, MAX_HOLD, type Move, TRAY } from './types';
 
 export interface Compiled {
   level: LevelDef;
   /** Every cell of the board area (blocked ones included), in reading order. */
   cells: Axial[];
-  /** blocked[i]: cell i can never hold a stack. */
+  /** blocked[i]: cell i is plain stone and can never hold a stack. (Cracked stone is not blocked here: see State.cracks.) */
   blocked: boolean[];
+  /** Cracks on each cell at the start (cracked stone), 0 = none. */
+  cracks0: number[];
+  /** Ice on each cell at the start (frozen stacks), 0 = none. */
+  ice0: number[];
+  /** The level has cracked stone or frozen stacks. */
+  obstacles: boolean;
   /** nb[i][d]: index of the neighbour of cell i in direction d (DIRS order), or -1. */
   nb: number[][];
   /** The queue, as colour ids bottom to top. */
@@ -37,7 +43,14 @@ export interface State {
   cleared: number[];
   /** Placements made. */
   placed: number;
+  /** cracks[i] > 0: cell i is cracked stone with that many cracks left (it holds no stack). */
+  cracks: number[];
+  /** ice[i] > 0: the stack on cell i is frozen under that many layers of ice. */
+  ice: number[];
 }
+
+/** The parts of a State that resolve() changes. */
+export type Board = Pick<State, 'stacks' | 'cleared' | 'cracks' | 'ice'>;
 
 export type Status = 'playing' | 'won' | 'lost';
 
@@ -68,7 +81,7 @@ export function compile(level: LevelDef): Compiled {
   for (const [k, st] of queue.entries()) if (!st.length) throw new Error(`${level.id}: queue stack ${k} is empty`);
   let max = 0;
   for (const st of queue) for (const c of st) max = Math.max(max, c);
-  for (const [, , st] of level.start ?? []) for (const c of parseStack(st)) max = Math.max(max, c);
+  for (const [, , st] of [...(level.start ?? []), ...(level.frozen ?? [])]) for (const c of parseStack(st)) max = Math.max(max, c);
   const goalColors: number[] = [];
   for (const [ch, n] of Object.entries(level.goal.colors ?? {})) {
     const id = colorId(ch);
@@ -79,23 +92,49 @@ export function compile(level: LevelDef): Compiled {
   for (let i = 0; i < colors; i++) goalColors[i] ??= 0;
   const goalTotal = level.goal.total ?? 0;
   if (!goalTotal && !goalColors.some((n) => n > 0)) throw new Error(`${level.id}: no goal`);
-  const c: Compiled = { level, cells, blocked, nb, queue, goalTotal, goalColors, colors };
-  // validate start stacks
+  const cracks0 = cells.map(() => 0);
+  const ice0 = cells.map(() => 0);
+  const taken = new Set<number>();
+  const claim = (q: number, r: number, what: string) => {
+    const i = at(q, r, what);
+    if (blocked[i]) throw new Error(`${level.id}: ${what} on blocked cell ${q},${r}`);
+    if (taken.has(i)) throw new Error(`${level.id}: two things on cell ${q},${r}`);
+    taken.add(i);
+    return i;
+  };
+  const count = (n: number, what: string, q: number, r: number) => {
+    if (!Number.isInteger(n) || n < 1 || n > MAX_HOLD) throw new Error(`${level.id}: ${what} at ${q},${r} must be 1–${MAX_HOLD}, not ${n}`);
+    return n;
+  };
+  // validate start stacks and obstacles
   for (const [q, r, st] of level.start ?? []) {
-    const i = at(q, r, 'start');
-    if (blocked[i]) throw new Error(`${level.id}: start stack on blocked cell ${q},${r}`);
+    claim(q, r, 'start stack');
     if (!st.length) throw new Error(`${level.id}: empty start stack at ${q},${r}`);
   }
-  return c;
+  for (const [q, r, n] of level.cracked ?? []) cracks0[claim(q, r, 'cracked stone')] = count(n, 'cracks', q, r);
+  for (const [q, r, st, n] of level.frozen ?? []) {
+    ice0[claim(q, r, 'frozen stack')] = count(n, 'ice', q, r);
+    if (!st.length) throw new Error(`${level.id}: empty frozen stack at ${q},${r}`);
+  }
+  const obstacles = cracks0.some((n) => n > 0) || ice0.some((n) => n > 0);
+  return { level, cells, blocked, cracks0, ice0, obstacles, nb, queue, goalTotal, goalColors, colors };
 }
 
 export function initialState(c: Compiled): State {
   const stacks: number[][] = c.cells.map(() => []);
-  for (const [q, r, st] of c.level.start ?? []) {
+  for (const [q, r, st] of [...(c.level.start ?? []), ...(c.level.frozen ?? [])]) {
     const i = c.cells.findIndex((a) => a.q === q && a.r === r);
     stacks[i] = parseStack(st);
   }
-  const s: State = { stacks, next: 0, tray: Array(TRAY).fill(-1), cleared: Array(c.colors).fill(0), placed: 0 };
+  const s: State = {
+    stacks,
+    next: 0,
+    tray: Array(TRAY).fill(-1),
+    cleared: Array(c.colors).fill(0),
+    placed: 0,
+    cracks: c.cracks0.slice(),
+    ice: c.ice0.slice(),
+  };
   deal(c, s);
   return s;
 }
@@ -135,25 +174,35 @@ export function runs(st: number[]): number {
 export const totalRuns = (stacks: number[][]) => stacks.reduce((a, st) => a + runs(st), 0);
 
 /**
- * Resolve the board after a stack lands on `placed`. Mutates `stacks` and `cleared`,
- * returns the events in order. This is the one place the merge rule lives:
+ * Resolve the board after a stack lands on `placed`. Mutates the board (stacks, cleared,
+ * cracks, ice) and returns the events in order. This is the one place the rules of a
+ * cascade live:
  *
  *   1. worklist = [placed]
- *   2. take the first cell X off the worklist; skip it if empty; c = X's top colour
- *   3. for each neighbour N of X (DIRS order) whose top colour is c: move N's whole top run
- *      onto X (a pour), and add N to the end of the worklist unless it's already there
- *   4. if X's top run is now BURST or more, remove it (a burst), count it, and add X to the
- *      end of the worklist again
+ *   2. take the first cell X off the worklist; skip it if it is empty or frozen;
+ *      c = X's top colour
+ *   3. for each neighbour N of X (DIRS order) that is not frozen and whose top colour is c:
+ *      move N's whole top run onto X (a pour), and add N to the end of the worklist unless
+ *      it's already there
+ *   4. if X's top run is now BURST or more, remove it (a burst) and count it. Then, for each
+ *      neighbour N of X (DIRS order):
+ *        - cracked stone loses one crack (a crack event); at 0 it breaks: an empty cell
+ *        - a frozen stack loses one layer of ice (a thaw event); at 0 it thaws
+ *      then add X to the end of the worklist again, and after it every stack that just
+ *      thawed (DIRS order), so a thawed stack pulls its matching neighbours straight away
  *   5. repeat until the worklist is empty
  *
- * Every pour joins two runs into one and every burst removes one, so the total number of
- * runs on the board strictly falls with each event: resolve always ends.
+ * Termination: let P = runs on the board (frozen stacks included) + cracks + ice. A pour
+ * joins two runs into one, a burst removes a run, a crack or thaw event removes one crack
+ * or layer of ice: every event lowers P by exactly 1, so resolve always ends, after at
+ * most P events.
  */
 // Worklist buffers for resolve, reused across calls (resolve never re-enters itself).
 let work = new Int32Array(64);
 let queued = new Uint8Array(64);
 
-export function resolve(c: Compiled, stacks: number[][], cleared: number[], placed: number): GameEvent[] {
+export function resolve(c: Compiled, b: Board, placed: number): GameEvent[] {
+  const { stacks, cleared, cracks, ice } = b;
   const events: GameEvent[] = [];
   // the worklist is a ring buffer: a cell is on it at most once at a time, so n slots suffice
   const n = c.cells.length;
@@ -172,12 +221,12 @@ export function resolve(c: Compiled, stacks: number[][], cleared: number[], plac
     size--;
     queued[x] = 0;
     const sx = stacks[x];
-    if (!sx.length) continue;
+    if (!sx.length || ice[x]) continue;
     const color = sx[sx.length - 1];
     const nb = c.nb[x];
     for (let d = 0; d < nb.length; d++) {
       const nn = nb[d];
-      if (nn < 0) continue;
+      if (nn < 0 || ice[nn]) continue;
       const sn = stacks[nn];
       if (!sn.length || sn[sn.length - 1] !== color) continue;
       const count = topRun(sn);
@@ -194,32 +243,67 @@ export function resolve(c: Compiled, stacks: number[][], cleared: number[], plac
       sx.length -= run;
       cleared[color] += run;
       events.push({ type: 'burst', cell: x, color, count: run });
+      let thawed = 0;
+      if (c.obstacles)
+        for (let d = 0; d < nb.length; d++) {
+          const nn = nb[d];
+          if (nn < 0) continue;
+          if (cracks[nn]) events.push({ type: 'crack', cell: nn, by: x, left: --cracks[nn] });
+          else if (ice[nn]) {
+            events.push({ type: 'thaw', cell: nn, by: x, left: --ice[nn] });
+            if (!ice[nn]) thawed |= 1 << d;
+          }
+        }
       if (!queued[x]) {
         queued[x] = 1;
         work[(head + size++) % n] = x;
       }
+      // a thawed stack can't be on the worklist yet (frozen stacks never are)
+      for (let d = 0; thawed; d++, thawed >>= 1)
+        if (thawed & 1) {
+          queued[nb[d]] = 1;
+          work[(head + size++) % n] = nb[d];
+        }
     }
   }
   return events;
 }
 
-/** Replay events on a copy of the stacks (what the scene does, one event at a time). */
-export function applyEvent(stacks: number[][], e: GameEvent) {
+/** Replay one event on a copy of the board (what the scene does, one event at a time). */
+export function applyEvent(b: Pick<Board, 'stacks' | 'cracks' | 'ice'>, e: GameEvent) {
   if (e.type === 'pour') {
-    stacks[e.from].length -= e.count;
-    for (let k = 0; k < e.count; k++) stacks[e.to].push(e.color);
-  } else stacks[e.cell].length -= e.count;
+    b.stacks[e.from].length -= e.count;
+    for (let k = 0; k < e.count; k++) b.stacks[e.to].push(e.color);
+  } else if (e.type === 'burst') b.stacks[e.cell].length -= e.count;
+  else if (e.type === 'crack') b.cracks[e.cell] = e.left;
+  else b.ice[e.cell] = e.left;
 }
 
 export function cloneState(s: State): State {
-  return { stacks: s.stacks.map((st) => st.slice()), next: s.next, tray: s.tray.slice(), cleared: s.cleared.slice(), placed: s.placed };
+  return {
+    stacks: s.stacks.map((st) => st.slice()),
+    next: s.next,
+    tray: s.tray.slice(),
+    cleared: s.cleared.slice(),
+    placed: s.placed,
+    cracks: s.cracks.slice(),
+    ice: s.ice.slice(),
+  };
 }
+
+/** A stack can be placed on cell i: not stone (plain or cracked) and nothing on it. */
+export const isOpen = (c: Compiled, s: Pick<State, 'stacks' | 'cracks'>, i: number) => !c.blocked[i] && !s.cracks[i] && !s.stacks[i].length;
+
+/** The potential that every cascade event lowers by exactly 1 (see resolve). */
+export const potential = (b: Pick<Board, 'stacks' | 'cracks' | 'ice'>) =>
+  totalRuns(b.stacks) + b.cracks.reduce((a, x) => a + x, 0) + b.ice.reduce((a, x) => a + x, 0);
 
 /** Why a move is illegal, or null if it's fine. */
 export function checkMove(c: Compiled, s: State, m: Move): string | null {
   if (m.slot < 0 || m.slot >= TRAY || s.tray[m.slot] < 0) return 'no stack in that tray slot';
   if (m.cell < 0 || m.cell >= c.cells.length) return 'no such cell';
   if (c.blocked[m.cell]) return 'cell is blocked';
+  if (s.cracks[m.cell]) return 'cell is cracked stone';
   if (s.stacks[m.cell].length) return 'cell is taken';
   if (status(c, s) !== 'playing') return 'level is over';
   return null;
@@ -238,7 +322,7 @@ export function place(c: Compiled, s: State, m: Move): PlaceResult {
   n.stacks[m.cell] = c.queue[s.tray[m.slot]].slice();
   n.tray[m.slot] = -1;
   n.placed++;
-  const events = resolve(c, n.stacks, n.cleared, m.cell);
+  const events = resolve(c, n, m.cell);
   deal(c, n);
   return { state: n, events };
 }
@@ -252,7 +336,7 @@ export function goalMet(c: Compiled, cleared: number[]): boolean {
   return total >= c.goalTotal;
 }
 
-export const hasEmptyCell = (c: Compiled, s: State) => s.stacks.some((st, i) => !st.length && !c.blocked[i]);
+export const hasEmptyCell = (c: Compiled, s: State) => s.stacks.some((_, i) => isOpen(c, s, i));
 
 /**
  * Won as soon as the goal is met (win beats lose). Lost when the tray has stacks but no
@@ -284,7 +368,7 @@ export function legalMoves(c: Compiled, s: State, distinct = false): Move[] {
     slots.push(k);
   }
   const out: Move[] = [];
-  for (const slot of slots) for (let cell = 0; cell < c.cells.length; cell++) if (!c.blocked[cell] && !s.stacks[cell].length) out.push({ slot, cell });
+  for (const slot of slots) for (let cell = 0; cell < c.cells.length; cell++) if (isOpen(c, s, cell)) out.push({ slot, cell });
   return out;
 }
 
@@ -296,3 +380,15 @@ export function remaining(c: Compiled, cleared: number[]): { total: number; colo
   const sum = cleared.reduce((a, b) => a + b, 0);
   return { total: Math.max(0, c.goalTotal - sum), colors: c.goalColors.map((n, i) => Math.max(0, n - (cleared[i] ?? 0))) };
 }
+
+/** A stored solution ([slot, q, r] per placement) as moves. */
+export function storedMoves(c: Compiled, sol: [number, number, number][]): Move[] {
+  return sol.map(([slot, q, r]) => {
+    const cell = cellIndex(c, q, r);
+    if (cell < 0) throw new Error(`${c.level.id}: solution cell ${q},${r} is outside the board`);
+    return { slot, cell };
+  });
+}
+
+/** Moves in the stored form ([slot, q, r] per placement). */
+export const toStored = (c: Compiled, moves: Move[]): [number, number, number][] => moves.map((m) => [m.slot, c.cells[m.cell].q, c.cells[m.cell].r]);

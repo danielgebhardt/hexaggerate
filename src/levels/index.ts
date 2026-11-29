@@ -1,12 +1,18 @@
 /**
- * The hand-made levels, in play order. Ids are permanent (saves are keyed by them).
+ * The levels, in play order (src/core/sets.ts). Ids are permanent (saves are keyed by them).
  * Stacks are written bottom to top in colour letters (src/core/types.ts):
  *   O orange, S sky blue, G green, Y yellow, B blue, V vermillion, P purple.
- * `par` is proved by the solver; tests/levels.test.ts checks it.
+ *
+ * basics-01 … basics-05 were made by hand and live here. Every other level was made by
+ * scripts/generate.ts and lives in levels.json. Every level is frozen in levels.lock.json:
+ * tests/levels.test.ts fails if a shipped level, or its par, ever changes.
  */
+import { ALL_IDS } from '../core/sets';
 import type { LevelDef } from '../core/types';
+import generated from './levels.json';
 
-export const LEVELS: LevelDef[] = [
+/** The hand-made levels (never change them: see CLAUDE.md). */
+export const HAND: LevelDef[] = [
   {
     id: 'basics-01',
     name: 'First Stack',
@@ -64,4 +70,23 @@ export const LEVELS: LevelDef[] = [
   },
 ];
 
-export const levelById = (id: string) => LEVELS.find((l) => l.id === id);
+/** Optimal solutions of the hand-made levels, [tray slot, q, r] per placement (kept apart so the levels above stay as shipped). */
+const HAND_SOLUTIONS: Record<string, [number, number, number][]> = {
+  'basics-01': [[0,0,-2],[2,1,-2],[1,0,-2],[1,2,-2],[0,1,-2],[2,0,-2],[1,1,-2]],
+  'basics-02': [[0,0,-2],[1,1,-2],[2,2,-2],[0,0,-1],[1,1,-2],[2,1,-1],[0,2,-2],[1,1,-1],[2,1,-2],[2,0,-2],[1,1,-2]],
+  'basics-03': [[1,-1,1],[2,1,0],[0,2,-1],[0,-1,0],[1,-1,0]],
+  'basics-04': [[2,1,-1],[0,1,-2],[1,-1,0],[2,0,-1],[1,-2,1],[0,-1,1],[0,-1,0],[2,-2,1]],
+  'basics-05': [[0,1,-2],[1,-1,-1],[2,0,-1],[1,1,-1],[0,1,0],[2,0,1],[1,2,-1],[0,-1,0],[2,-1,2],[2,1,1],[1,-1,1]],
+};
+
+const byId = new Map<string, LevelDef>();
+for (const l of HAND) byId.set(l.id, { ...l, solution: HAND_SOLUTIONS[l.id] });
+for (const l of generated as LevelDef[]) {
+  if (byId.has(l.id)) throw new Error(`level ${l.id} is defined twice`);
+  byId.set(l.id, l);
+}
+
+/** Every level that exists, in play order. */
+export const LEVELS: LevelDef[] = ALL_IDS.flatMap((id) => byId.get(id) ?? []);
+
+export const levelById = (id: string) => byId.get(id);

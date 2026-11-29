@@ -4,16 +4,34 @@
  *  - a stack dropped where it can't go snaps back, and nothing is placed
  *  - tap a tray stack, then a cell, also places it
  *  - a loss (the board fills up) shows the lose panel, whose undo button takes it back
+ *  - cracked stone: a stack dropped on it snaps back; a burst beside it breaks it, and the
+ *    broken cell takes a stack; undo puts the stone back
+ *  - frozen stacks: a stack dropped on one snaps back; a burst beside it thaws it; undo
+ *    across the thaw freezes it again
  *
  *   npx tsx e2e/flows.ts
  */
-import { compile, hasEmptyCell, initialState, place } from '../src/core/engine';
+import { compile, hasEmptyCell, initialState, place, storedMoves } from '../src/core/engine';
 import { playOnce } from '../src/core/players';
 import { mulberry32 } from '../src/core/rng';
-import { solve } from '../src/core/solver';
-import type { Move } from '../src/core/types';
-import { LEVELS } from '../src/levels';
-import { type Info, check, dragTo, idle, info, openLevel, start, tap, tapButton } from './lib';
+import type { GameEvent, LevelDef, Move } from '../src/core/types';
+import { LEVELS, levelById } from '../src/levels';
+import { type Info, check, dragTo, drawnMatches, idle, info, openLevel, start, tap, tapButton } from './lib';
+
+/** The stored solution up to and including the first placement with an event `want` picks out. */
+function upTo(level: LevelDef, want: (e: GameEvent) => boolean): { moves: Move[]; event: GameEvent } {
+  const c = compile(level);
+  // (throws if the solution never does that)
+  const sol = storedMoves(c, level.solution!);
+  let s = initialState(c);
+  for (const [k, m] of sol.entries()) {
+    const r = place(c, s, m);
+    const e = r.events.find(want);
+    if (e) return { moves: sol.slice(0, k + 1), event: e };
+    s = r.state;
+  }
+  throw new Error(`${level.id}: the solution never does that`);
+}
 
 /** A seeded random game on this level that ends with the board full (the shortest found). */
 function fullBoardLoss(levelIndex: number): Move[] {
@@ -40,7 +58,7 @@ async function main() {
     {
       const level = LEVELS[0];
       const c = compile(level);
-      const sol = solve(c, initialState(c)).moves;
+      const sol = storedMoves(c, level.solution!);
       const { page, cdp, errors } = await openLevel(ctx, url, level.id);
       const before = await info(page);
       let i = await dragTo(page, cdp, sol[0].slot, sol[0].cell);
@@ -108,6 +126,66 @@ async function main() {
       const slot = i.tray.findIndex((t) => t >= 0);
       i = await dragTo(page, cdp, slot, free);
       check(i.placements === moves.length, 'play continues after undoing a loss');
+      if (errors.length) throw new Error('page errors: ' + errors.join('; '));
+      await page.close();
+    }
+    // --- cracked stone (the first level of set 2)
+    {
+      const level = levelById('crack-01')!;
+      const c = compile(level);
+      const { page, cdp, errors } = await openLevel(ctx, url, level.id);
+      const stone = initialState(c).cracks.findIndex((n) => n > 0);
+      let i = await dragTo(page, cdp, 0, stone);
+      check(i.placements === 0 && i.cracks[stone] > 0, 'a stack dropped on cracked stone snaps back');
+      const { moves, event } = upTo(level, (e) => e.type === 'crack' && e.left === 0);
+      const cell = (event as { cell: number }).cell;
+      for (const m of moves.slice(0, -1)) i = await dragTo(page, cdp, m.slot, m.cell);
+      const before = i;
+      const last = moves[moves.length - 1];
+      i = await dragTo(page, cdp, last.slot, last.cell);
+      check(i.cracks[cell] === 0 && i.shownCracks[cell] === 0 && i.stacks[cell] === '', `a burst beside the stone breaks it (cell ${cell}), drawn as an empty cell`);
+      check(drawnMatches(i), 'the board is drawn as the rules say after the stone breaks');
+      await tapButton(page, cdp, i.buttons.undo);
+      i = await idle(page);
+      check(i.cracks[cell] === before.cracks[cell] && JSON.stringify(i.stacks) === JSON.stringify(before.stacks) && drawnMatches(i), 'undo puts the cracked stone back');
+      i = await dragTo(page, cdp, last.slot, last.cell);
+      if (i.status === 'playing') {
+        const slot = i.tray.findIndex((t) => t >= 0);
+        const n = i.placements;
+        i = await dragTo(page, cdp, slot, cell);
+        check(i.placements === n + 1 && i.stacks[cell] !== '' && drawnMatches(i), 'a stack can be placed where the stone was');
+      }
+      if (errors.length) throw new Error('page errors: ' + errors.join('; '));
+      await page.close();
+    }
+    // --- frozen stacks: the first ice level whose solution thaws a stack before its last
+    // placement (in the first few levels the thaw is part of the winning cascade)
+    {
+      const level = LEVELS.find((l) => l.frozen?.length && upTo(l, (e) => e.type === 'thaw' && e.left === 0).moves.length < l.par)!;
+      console.log(`  (frozen-stack flow on ${level.id})`);
+      const c = compile(level);
+      const { page, cdp, errors } = await openLevel(ctx, url, level.id);
+      const frozen = initialState(c).ice.findIndex((n) => n > 0);
+      let i = await dragTo(page, cdp, 0, frozen);
+      check(i.placements === 0 && i.ice[frozen] > 0, 'a stack dropped on a frozen stack snaps back');
+      const { moves, event } = upTo(level, (e) => e.type === 'thaw' && e.left === 0);
+      const cell = (event as { cell: number }).cell;
+      for (const m of moves.slice(0, -1)) i = await dragTo(page, cdp, m.slot, m.cell);
+      const before = i;
+      check(before.ice[cell] > 0 && before.shownIce[cell] === before.ice[cell], `the stack on cell ${cell} is frozen (ice ${before.ice[cell]}) and drawn so`);
+      const last = moves[moves.length - 1];
+      i = await dragTo(page, cdp, last.slot, last.cell);
+      check(i.ice[cell] === 0 && i.shownIce[cell] === 0 && drawnMatches(i), 'a burst beside it thaws the stack, and it is drawn without ice');
+      await tapButton(page, cdp, i.buttons.undo);
+      i = await idle(page);
+      check(
+        i.ice[cell] === before.ice[cell] && JSON.stringify(i.stacks) === JSON.stringify(before.stacks) && JSON.stringify(i.cleared) === JSON.stringify(before.cleared),
+        'undo across the thaw freezes the stack again, board and goal as before',
+      );
+      check(drawnMatches(i) && i.usedUndo, 'and the frozen stack is drawn again');
+      // the same placement thaws it again
+      i = await dragTo(page, cdp, last.slot, last.cell);
+      check(i.ice[cell] === 0 && drawnMatches(i), 'replaying the placement thaws it again');
       if (errors.length) throw new Error('page errors: ' + errors.join('; '));
       await page.close();
     }

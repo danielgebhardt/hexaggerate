@@ -35,12 +35,27 @@ export interface LevelDef {
   blocked?: [number, number][];
   /** Stacks already on the board at the start: [q, r, stack]. */
   start?: [number, number, string][];
+  /**
+   * Cracked stone (obstacle A): [q, r, cracks 1–3]. Blocked until bursts on neighbouring
+   * cells have taken every crack off; then it breaks and is an empty cell.
+   */
+  cracked?: [number, number, number][];
+  /**
+   * Frozen stacks (obstacle B): [q, r, stack, ice 1–3]. Neither gives nor receives tiles
+   * until bursts on neighbouring cells have taken all its ice off; then it thaws and joins in.
+   */
+  frozen?: [number, number, string, number][];
   /** The fixed queue of stacks, dealt into the tray 3 at a time. */
   queue: string[];
   goal: LevelGoal;
   /** Fewest placements to win, as proved by the solver (tests check it). */
   par: number;
+  /** An optimal solution, stored with the level: [tray slot, q, r] per placement (tests replay it). */
+  solution?: [number, number, number][];
 }
+
+/** Most cracks a stone, or ice layers a frozen stack, can have. */
+export const MAX_HOLD = 3;
 
 /** A placement: tray slot onto board cell (cell index in Compiled.cells). */
 export interface Move {
@@ -65,4 +80,20 @@ export interface BurstEvent {
   count: number;
 }
 
-export type GameEvent = PourEvent | BurstEvent;
+/** A burst on `by` takes a crack off the cracked stone on `cell`; `left` = 0: it breaks (now an empty cell). */
+export interface CrackEvent {
+  type: 'crack';
+  cell: number;
+  by: number;
+  left: number;
+}
+
+/** A burst on `by` takes a layer of ice off the frozen stack on `cell`; `left` = 0: it thaws. */
+export interface ThawEvent {
+  type: 'thaw';
+  cell: number;
+  by: number;
+  left: number;
+}
+
+export type GameEvent = PourEvent | BurstEvent | CrackEvent | ThawEvent;

@@ -105,6 +105,27 @@ export const sfx = {
     tone(note(5 + k), 0.4, { vol: 0.14, type: 'triangle', delay: 0.05 });
     tone(note(7 + k), 0.45, { vol: 0.1, type: 'sine', delay: 0.11 });
   },
+  /** A burst takes a crack off a cracked stone (`left` cracks remain). */
+  crack(left: number) {
+    noise(0.12, { type: 'bandpass', freq: 1800 - left * 300, q: 2.5, vol: 0.22 });
+    tone(220 + left * 40, 0.07, { to: 120, vol: 0.16, type: 'square' });
+  },
+  /** A cracked stone breaks: rubble. */
+  shatter() {
+    noise(0.4, { type: 'lowpass', freq: 1400, to: 200, q: 0.8, vol: 0.32 });
+    noise(0.18, { type: 'bandpass', freq: 2600, q: 1.5, vol: 0.16, delay: 0.03 });
+    tone(110, 0.25, { to: 50, vol: 0.28 });
+  },
+  /** A burst takes a layer of ice off a frozen stack. */
+  ice(left: number) {
+    tone(1760 + left * 220, 0.09, { vol: 0.09, type: 'triangle' });
+    noise(0.08, { type: 'highpass', freq: 5000, vol: 0.12 });
+  },
+  /** A frozen stack thaws: a bright shatter and a falling chime. */
+  thaw() {
+    noise(0.3, { type: 'highpass', freq: 4000, to: 9000, vol: 0.16 });
+    [9, 7, 5].forEach((st, i) => tone(note(st, 523.25), 0.22, { vol: 0.09, type: 'triangle', delay: 0.04 + i * 0.06 }));
+  },
   /** A drop where the stack can't go: it snaps back. */
   bump() {
     tone(150, 0.12, { to: 70, vol: 0.3 });

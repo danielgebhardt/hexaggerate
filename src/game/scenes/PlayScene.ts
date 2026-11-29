@@ -4,13 +4,14 @@
  * events the engine returns, in order. Input is locked while events play.
  */
 import Phaser from 'phaser';
-import { cellKey, formatStack, hasEmptyCell, nextTray, remaining } from '../../core/engine';
+import { cellKey, formatStack, hasEmptyCell, isOpen, nextTray, remaining } from '../../core/engine';
 import { fromPixel, toPixel } from '../../core/hex';
 import { Session } from '../../core/session';
-import type { GameEvent, LevelDef, Move } from '../../core/types';
+import { SETS, parseId, levelNumber } from '../../core/sets';
+import type { CrackEvent, GameEvent, LevelDef, Move, ThawEvent } from '../../core/types';
 import { LEVELS, levelById } from '../../levels';
 import { sfx, unlockAudio } from '../audio';
-import { MAX_DRAWN, TILT, drawCell, drawChip, drawStack, drawStar, drawStone, drawTile, hexPoints, stackStep } from '../draw';
+import { MAX_DRAWN, TILT, drawCell, drawChip, drawCrackedStone, drawIce, drawStack, drawStar, drawStone, drawTile, hexPoints, iceBadge, stackStep } from '../draw';
 import { FEEL } from '../feel';
 import { TILE_COLORS, UI, hex } from '../palette';
 import { haptic } from '../platform';
@@ -42,6 +43,10 @@ export class PlayScene extends Phaser.Scene {
   private index = new Map<string, number>();
   /** What is drawn on each cell right now (lags the session's state while events play). */
   private display: number[][] = [];
+  /** Cracks and ice as drawn right now (they lag the session's state like `display`). */
+  private shownCracks: number[] = [];
+  private shownIce: number[] = [];
+  private iceTexts: (Phaser.GameObjects.Text | null)[] = [];
   private views: Phaser.GameObjects.Graphics[] = [];
   private counts: (Phaser.GameObjects.Text | null)[] = [];
   private hot!: Phaser.GameObjects.Graphics;
@@ -95,6 +100,17 @@ export class PlayScene extends Phaser.Scene {
     else if (this.session.status !== 'playing') this.time.delayedCall(10, () => this.showEnd());
   }
 
+  /** The level's display number. */
+  private number() {
+    const p = parseId(this.level.id);
+    return p ? levelNumber(p.set, p.pos) : LEVELS.indexOf(this.level) + 1;
+  }
+
+  /** Back to the level grid of this level's set. */
+  private toLevels() {
+    this.scene.start('levels', { set: parseId(this.level.id)?.set });
+  }
+
   // ---------------------------------------------------------------- layout and drawing
 
   private buildHud() {
@@ -102,8 +118,8 @@ export class PlayScene extends Phaser.Scene {
     const u = L.u;
     const top = L.y;
     const barH = 56 * u;
-    this.buttons.back = button(this, L.x + 32 * u, top + barH / 2, 44 * u, 44 * u, { icon: 'back' }, () => this.scene.start('levels'));
-    const idx = LEVELS.indexOf(this.level) + 1;
+    this.buttons.back = button(this, L.x + 32 * u, top + barH / 2, 44 * u, 44 * u, { icon: 'back' }, () => this.toLevels());
+    const idx = this.number();
     text(this, L.x + L.w / 2, top + barH * 0.36, this.level.name, 20 * u);
     text(this, L.x + L.w / 2, top + barH * 0.78, `Level ${idx}`, 12 * u, UI.textDim, { bold: false });
     const moves = text(this, L.x + L.w - 16 * u, top + barH * 0.36, '', 20 * u, UI.text, { origin: [1, 0.5] });
@@ -188,6 +204,7 @@ export class PlayScene extends Phaser.Scene {
     this.hot = this.add.graphics().setDepth(2);
     this.views = [];
     this.counts = [];
+    this.iceTexts = [];
     for (let i = 0; i < c.cells.length; i++) {
       const p = this.cellXY(i);
       // lower rows draw over higher ones (their stacks stand in front)
@@ -195,6 +212,7 @@ export class PlayScene extends Phaser.Scene {
       if (c.blocked[i]) drawStone(g, p.x, p.y, this.size * 0.98);
       this.views.push(g);
       this.counts.push(null);
+      this.iceTexts.push(null);
     }
   }
 
@@ -235,11 +253,28 @@ export class PlayScene extends Phaser.Scene {
     const g = this.views[i];
     if (this.session.c.blocked[i]) return;
     g.clear();
-    const st = this.display[i];
-    const p = this.cellXY(i);
-    if (st.length) drawStack(g, st, p.x, p.y, this.tileR);
     this.counts[i]?.destroy();
     this.counts[i] = null;
+    this.iceTexts[i]?.destroy();
+    this.iceTexts[i] = null;
+    const p = this.cellXY(i);
+    if (this.shownCracks[i]) {
+      drawCrackedStone(g, p.x, p.y, this.size * 0.98, this.shownCracks[i]);
+      return;
+    }
+    const st = this.display[i];
+    if (st.length) drawStack(g, st, p.x, p.y, this.tileR);
+    if (st.length && this.shownIce[i]) {
+      drawIce(g, p.x, p.y, this.tileR, st.length, this.shownIce[i]);
+      // the count, on a frosty badge
+      const b = iceBadge(st.length, this.tileR);
+      const br = this.tileR * 0.3;
+      g.fillStyle(0x1c3c5c, 0.9);
+      g.fillCircle(p.x + b.x, p.y + b.y, br + this.L.u * 1.5);
+      g.fillStyle(0xe8f7ff, 1);
+      g.fillCircle(p.x + b.x, p.y + b.y, br);
+      this.iceTexts[i] = text(this, p.x + b.x, p.y + b.y, String(this.shownIce[i]), br * 1.35, 0x1c3c5c).setDepth(g.depth + 0.002);
+    }
     if (st.length > MAX_DRAWN) {
       const t = this.topXY(i);
       this.counts[i] = text(this, t.x, t.y - this.tileR * 0.05, String(st.length), this.tileR * 0.55, 0x10132a)
@@ -285,7 +320,7 @@ export class PlayScene extends Phaser.Scene {
     } else if (this.selected >= 0) {
       // tap mode: show every cell the selected stack can go to
       for (let i = 0; i < c.cells.length; i++) {
-        if (c.blocked[i] || s.stacks[i].length) continue;
+        if (!isOpen(c, s, i)) continue;
         const p = this.cellXY(i);
         drawCell(this.hot, p.x, p.y, this.size, 0.45);
       }
@@ -302,6 +337,8 @@ export class PlayScene extends Phaser.Scene {
   /** Redraw everything from the session's current state. */
   private syncAll() {
     this.display = this.session.state.stacks.map((st) => st.slice());
+    this.shownCracks = this.session.state.cracks.slice();
+    this.shownIce = this.session.state.ice.slice();
     for (let i = 0; i < this.display.length; i++) this.drawCellStack(i);
     this.drawTray();
     this.drawHot();
@@ -327,7 +364,7 @@ export class PlayScene extends Phaser.Scene {
   }
 
   private canDrop(cell: number) {
-    return cell >= 0 && !this.session.c.blocked[cell] && !this.session.state.stacks[cell].length;
+    return cell >= 0 && isOpen(this.session.c, this.session.state, cell);
   }
 
   private onDown(p: Phaser.Input.Pointer) {
@@ -464,9 +501,21 @@ export class PlayScene extends Phaser.Scene {
     this.shownCleared = this.session.history[this.session.history.length - 1].before.cleared.slice();
     this.updateHud(this.shownCleared);
     await this.wait(FEEL.SETTLE_MS);
-    for (const e of events) {
+    for (let k = 0; k < events.length; k++) {
       if (gen !== this.gen) return;
-      await this.playEvent(e, gen);
+      const e = events[k];
+      // the cracks and thaws a burst causes play with it, a moment after it starts
+      const hits: (CrackEvent | ThawEvent)[] = [];
+      while (e.type === 'burst' && k + 1 < events.length && (events[k + 1].type === 'crack' || events[k + 1].type === 'thaw'))
+        hits.push(events[++k] as CrackEvent | ThawEvent);
+      await Promise.all([
+        this.playEvent(e, gen),
+        (async () => {
+          if (!hits.length) return;
+          await this.wait(FEEL.HIT_DELAY_MS);
+          if (gen === this.gen) await Promise.all(hits.map((h) => this.playHit(h)));
+        })(),
+      ]);
       await this.wait(FEEL.EVENT_GAP_MS);
     }
     if (gen !== this.gen) return;
@@ -522,6 +571,7 @@ export class PlayScene extends Phaser.Scene {
       await Promise.all(hops);
       return;
     }
+    if (e.type !== 'burst') return;
     // burst
     const st = this.display[e.cell];
     const n = st.length;
@@ -544,6 +594,86 @@ export class PlayScene extends Phaser.Scene {
     this.drawGoal(this.shownCleared);
     await this.tween({ targets: col, scaleX: 1.35, scaleY: 1.35, alpha: 0, duration: FEEL.BURST_MS, ease: 'Cubic.easeOut' });
     col.destroy();
+  }
+
+  /** A crack off a stone, or a layer off a frozen stack: a small effect, a sound, a haptic. */
+  private async playHit(e: CrackEvent | ThawEvent) {
+    const i = e.cell;
+    const p = this.cellXY(i);
+    const u = this.L.u;
+    if (e.type === 'crack') {
+      const top = { x: p.x, y: p.y - this.size * 0.42 };
+      if (e.left > 0) {
+        this.shownCracks[i] = e.left;
+        this.drawCellStack(i);
+        sfx.crack(e.left);
+        haptic.medium();
+        this.chips(top.x, top.y, [UI.crack, UI.crackLight, UI.crackDark], FEEL.CRACK_CHIPS, this.tileR * 1.1, FEEL.CRACK_MS * 1.6);
+        // a short shake
+        const g = this.views[i];
+        await this.tween({ targets: g, x: { from: -3 * u, to: 3 * u }, duration: FEEL.CRACK_MS / 4, yoyo: true, repeat: 1, ease: 'Sine.easeInOut' });
+        g.x = 0;
+        return;
+      }
+      // it breaks: the stone sinks and fades while rubble flies, leaving an empty cell
+      const ghost = this.add.graphics().setDepth(this.views[i].depth + 0.0005);
+      drawCrackedStone(ghost, 0, 0, this.size * 0.98, 3);
+      ghost.setPosition(p.x, p.y);
+      this.shownCracks[i] = 0;
+      this.drawCellStack(i);
+      sfx.shatter();
+      haptic.heavy();
+      this.chips(top.x, top.y, [UI.crack, UI.crackLight, UI.crackDark, UI.stone], FEEL.BREAK_RUBBLE, this.tileR * 1.8, FEEL.BREAK_MS * 1.5);
+      await this.tween({ targets: ghost, y: p.y + this.size * 0.35, scaleX: 0.7, scaleY: 0.55, alpha: 0, duration: FEEL.BREAK_MS, ease: 'Cubic.easeIn' });
+      ghost.destroy();
+      return;
+    }
+    // ice
+    const n = this.display[i].length;
+    const b = iceBadge(n, this.tileR);
+    const at = { x: p.x, y: p.y + b.y + this.tileR * 0.5 };
+    const shell = this.add.graphics().setDepth(this.views[i].depth + 0.003);
+    drawIce(shell, 0, 0, this.tileR, n, Math.max(1, e.left + 1));
+    shell.setPosition(p.x, p.y);
+    this.shownIce[i] = e.left;
+    this.drawCellStack(i);
+    if (e.left > 0) {
+      sfx.ice(e.left);
+      haptic.light();
+      this.chips(at.x, at.y, [UI.ice, UI.iceLight, 0xffffff], FEEL.ICE_SHARDS, this.tileR * 1.2, FEEL.ICE_MS * 1.6);
+      await this.tween({ targets: shell, alpha: 0, duration: FEEL.ICE_MS, ease: 'Cubic.easeOut' });
+    } else {
+      sfx.thaw();
+      haptic.medium();
+      this.chips(at.x, at.y, [UI.ice, UI.iceLight, 0xffffff], FEEL.ICE_SHARDS * 2, this.tileR * 2, FEEL.THAW_MS * 1.4);
+      const label = text(this, p.x, at.y - this.tileR * 0.6, 'free!', 16 * u, UI.iceLight).setDepth(960);
+      this.tweens.add({ targets: label, y: label.y - 30 * u, alpha: 0, duration: FEEL.THAW_MS * 2, ease: 'Cubic.easeOut', onComplete: () => label.destroy() });
+      await this.tween({ targets: shell, scaleX: 1.3, scaleY: 1.3, alpha: 0, duration: FEEL.THAW_MS, ease: 'Cubic.easeOut' });
+    }
+    shell.destroy();
+  }
+
+  /** Small hexagonal chips flying out from (x, y) and falling (stone rubble, ice shards). */
+  private chips(x: number, y: number, colors: number[], n: number, dist: number, ms: number) {
+    for (let k = 0; k < n; k++) {
+      const g = this.add.graphics().setDepth(946);
+      const r = this.tileR * (0.08 + Math.random() * 0.1);
+      g.fillStyle(colors[k % colors.length], 1);
+      g.fillPoints(hexPoints(0, 0, r), true);
+      g.setPosition(x, y);
+      const a = Math.PI * (1.05 + Math.random() * 0.9);
+      const d = dist * (0.5 + Math.random() * 0.6);
+      this.tweens.add({
+        targets: g,
+        x: x + Math.cos(a) * d,
+        y: { from: y, to: y + Math.sin(a) * d * TILT + dist * 0.7 },
+        angle: Phaser.Math.Between(-200, 200),
+        alpha: 0,
+        duration: ms * (0.8 + Math.random() * 0.4),
+        ease: 'Quad.easeIn',
+        onComplete: () => g.destroy(),
+      });
+    }
   }
 
   /** Cleared counts as of the last burst animated (the HUD lags the rules while events play). */
@@ -613,13 +743,41 @@ export class PlayScene extends Phaser.Scene {
     const { L } = this;
     const u = L.u;
     const w = Math.min(L.w - 40 * u, 340 * u);
-    const h = 300 * u;
+    // the first level of a set shows its new obstacle in three steps
+    const pos = parseId(this.level.id);
+    const teaches = pos?.pos === 1 ? SETS[pos.set - 1].introduces : undefined;
+    const h = (teaches ? 420 : 300) * u;
     const m = modal(this, L, w, h);
     const p = panelOf(m);
     p.add(text(this, 0, -h / 2 + 40 * u, this.level.name, 24 * u, UI.accent));
     p.add(text(this, 0, -h / 2 + 78 * u, this.goalLine(), 17 * u));
     p.add(text(this, 0, -h / 2 + 104 * u, `in ${this.level.par} placements for 3 stars`, 13 * u, UI.textDim, { bold: false }));
     p.add(text(this, 0, -h / 2 + 128 * u, this.level.tip, 14 * u, UI.text, { bold: false, wrap: w - 40 * u, origin: [0.5, 0] }));
+    if (teaches) {
+      const g = this.add.graphics();
+      const r = 24 * u;
+      const y = h / 2 - 140 * u;
+      const xs = [-w * 0.3, 0, w * 0.3];
+      for (const [k, x] of xs.entries()) {
+        drawCell(g, x, y, r * 1.1);
+        if (teaches === 'cracked') {
+          if (k < 2) drawCrackedStone(g, x, y, r * 1.08, 2 - k);
+        } else {
+          const st = [0, 0, 1];
+          drawStack(g, st, x, y, r);
+          if (k < 2) drawIce(g, x, y, r, st.length, 2 - k);
+        }
+        if (k < 2) {
+          // "burst beside it" arrow between the steps
+          const ax = x + w * 0.15;
+          g.fillStyle(UI.accent, 1);
+          g.fillTriangle(ax + 7 * u, y - r * 0.3, ax - 5 * u, y - r * 0.3 - 7 * u, ax - 5 * u, y - r * 0.3 + 7 * u);
+        }
+      }
+      p.add(g);
+      const caption = teaches === 'cracked' ? 'each burst beside it: one crack less' : 'each burst beside it: one layer less';
+      p.add(text(this, 0, y + 40 * u, caption, 12 * u, UI.textDim, { bold: false }));
+    }
     const play = button(this, 0, h / 2 - 42 * u, 150 * u, 52 * u, { icon: 'play', label: 'Play', fill: 0x2f9e6b, fillLight: 0x46c48a }, () =>
       this.closeOverlay(),
     );
@@ -667,7 +825,7 @@ export class PlayScene extends Phaser.Scene {
       if (this.session.usedUndo) p.add(text(this, 0, -h / 2 + 176 * u, 'Undo used: one star off', 12 * u, UI.textDim, { bold: false }));
       else if (pl > this.level.par) p.add(text(this, 0, -h / 2 + 176 * u, `Par is ${this.level.par}: can you beat it?`, 12 * u, UI.textDim, { bold: false }));
       this.panelButtons = {
-        levels: button(this, -bw - 10 * u, by, bw, 52 * u, { icon: 'grid' }, () => this.scene.start('levels')),
+        levels: button(this, -bw - 10 * u, by, bw, 52 * u, { icon: 'grid' }, () => this.toLevels()),
         retry: button(this, 0, by, bw, 52 * u, { icon: 'restart' }, () => this.restart()),
       };
       if (next)
@@ -685,7 +843,7 @@ export class PlayScene extends Phaser.Scene {
       p.add(text(this, 0, -h / 2 + 92 * u, `${short} more tile${short === 1 ? '' : 's'} to clear`, 16 * u));
       p.add(text(this, 0, -h / 2 + 130 * u, 'Undo the last placement, or start again.', 13 * u, UI.textDim, { bold: false, wrap: w - 40 * u }));
       this.panelButtons = {
-        levels: button(this, -bw - 10 * u, by, bw, 52 * u, { icon: 'grid' }, () => this.scene.start('levels')),
+        levels: button(this, -bw - 10 * u, by, bw, 52 * u, { icon: 'grid' }, () => this.toLevels()),
         undo: button(this, 0, by, bw, 52 * u, { icon: 'undo' }, () => this.undo()),
         retry: button(this, bw + 10 * u, by, bw, 52 * u, { icon: 'restart', fill: 0x2f9e6b, fillLight: 0x46c48a }, () => this.restart()),
       };
@@ -706,7 +864,7 @@ export class PlayScene extends Phaser.Scene {
     return {
       info: () => ({
         id: this.level.id,
-        index: LEVELS.indexOf(this.level) + 1,
+        index: this.number(),
         placements: this.session.placements,
         par: this.level.par,
         status: this.session.status,
@@ -717,6 +875,10 @@ export class PlayScene extends Phaser.Scene {
         selected: this.selected,
         tray: this.session.state.tray.slice(),
         stacks: this.session.state.stacks.map(formatStack),
+        cracks: this.session.state.cracks.slice(),
+        ice: this.session.state.ice.slice(),
+        shownCracks: this.shownCracks.slice(),
+        shownIce: this.shownIce.slice(),
         shown: this.display.map(formatStack),
         cleared: this.session.state.cleared.slice(),
         buttons: Object.fromEntries(Object.entries(this.buttons).map(([k, b]) => [k, rect(b)])),

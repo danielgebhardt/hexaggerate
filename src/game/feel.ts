@@ -18,6 +18,22 @@ export const FEEL = {
   BURST_MS: 380,
   /** Particles per burst. */
   BURST_PARTICLES: 18,
+  /** Cracks and thaws start this far into the burst that caused them (they play together). */
+  HIT_DELAY_MS: 120,
+  /** A crack: the stone shakes and chips fly. */
+  CRACK_MS: 220,
+  /** Chips per crack. */
+  CRACK_CHIPS: 7,
+  /** A stone breaking: it sinks and crumbles into rubble. */
+  BREAK_MS: 360,
+  /** Rubble pieces when a stone breaks. */
+  BREAK_RUBBLE: 14,
+  /** A layer of ice coming off: the shell flashes and shards fly. */
+  ICE_MS: 220,
+  /** Shards per layer of ice. */
+  ICE_SHARDS: 8,
+  /** A thaw: the shell bursts into shards and fades. */
+  THAW_MS: 380,
   /** A stack dropped where it can't go flies back to its tray slot. */
   SNAP_BACK_MS: 180,
   /** Undo: the board fades to the earlier position. */

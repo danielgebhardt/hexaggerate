@@ -24,7 +24,7 @@ export function playerMove(c: Compiled, s: State, kind: PlayerKind, rng: Rng): M
   for (const m of moves) {
     const { events } = place(c, s, m);
     let score = 0;
-    for (const e of events) score += e.type === 'burst' ? e.count * 1000 : e.count;
+    for (const e of events) score += e.type === 'burst' ? e.count * 1000 : e.type === 'pour' ? e.count : 0;
     if (score > bestScore) {
       bestScore = score;
       best = [m];

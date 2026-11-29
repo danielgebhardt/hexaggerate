@@ -38,6 +38,16 @@ export const UI = {
   stone: 0x5d6280,
   stoneLight: 0x8a8fae,
   stoneDark: 0x383b52,
+  /** Cracked stone: warmer and lighter than plain stone, dark crack lines. */
+  crack: 0x8a7a68,
+  crackLight: 0xb8a68e,
+  crackDark: 0x4e4438,
+  crackLine: 0x2a221b,
+  crackGlint: 0xe2d4bd,
+  /** Ice: translucent pale cyan shell with bright edges. */
+  ice: 0x9fdcff,
+  iceLight: 0xd8f3ff,
+  iceEdge: 0xf2fbff,
   text: 0xf4f1ea,
   textDim: 0x9aa0c4,
   accent: 0xffc93d,
