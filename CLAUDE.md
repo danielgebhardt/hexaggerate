@@ -16,8 +16,12 @@
   Every dependency is pinned exactly (`.npmrc`: `save-exact=true`); `playwright` must stay an exact dev dependency.
 - `@capacitor/core`, `preferences`, `haptics` and `status-bar` are dependencies already: `src/game/platform.ts` and
   `save.ts` use their web fallbacks (localStorage, `navigator.vibrate`). Not here yet, on purpose: the Capacitor
-  `android/` and `ios/` projects, the app id, icon/splash scripts, keystore and `.github/workflows`. They come in a
-  later pull request with the GitHub copy.
+  `android/` and `ios/` projects, the app id, icon/splash scripts, keystore and their CI builds. They come in a
+  later pull request.
+- CI: `.github/workflows/pages.yml` runs only on the GitHub copy (filled from Forgejo; no CI runs on lab pull
+  requests). On every push to `main` it runs `npm ci`, `npm test` and `npm run build`, then deploys `dist/` to GitHub
+  Pages, which is how the owner plays it on a phone. It needs Settings → Pages → Source = GitHub Actions. The e2e
+  checks don't run there; run them yourself.
 - No image or audio files committed: everything is drawn with Phaser Graphics (`src/game/draw.ts`), sounds are
   synthesised with WebAudio (`src/game/audio.ts`), and the web-app icons are rasterised at build time
   (`scripts/lib/iconart.ts`). Renders at devicePixelRatio, portrait only, respects safe-area insets.

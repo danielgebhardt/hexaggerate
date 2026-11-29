@@ -45,7 +45,18 @@ npm run levels         # pars, solver effort and bot win rates per level
 ```
 
 To try it on a phone during development, run `npm run dev` and open the network URL on a phone on the same network.
-The production build (`dist/`) is an installable web app that works offline (Add to Home Screen / Install app).
+
+## Play it on a phone
+
+Every push to `main` deploys the web app to GitHub Pages (`.github/workflows/pages.yml`). Open the Pages URL on the
+phone, then:
+
+- **iPhone/iPad:** in **Safari**, tap **Share**, then **Add to Home Screen**, and start the game from that icon. A
+  Safari tab keeps separate progress from the Home Screen app.
+- **Android:** in Chrome, tap **Install app** (or ⋮ → *Add to Home screen*).
+
+It runs full screen, works offline after the first visit, saves progress on the device, and updates itself the next
+time you open it while online.
 
 ## How it's built
 
@@ -57,6 +68,7 @@ The production build (`dist/`) is an installable web app that works offline (Add
 | Saving, haptics | Capacitor Preferences / Haptics web fallbacks (localStorage, `navigator.vibrate`) |
 | Web app | `scripts/lib/webapp.ts`: manifest, icons drawn in code, offline service worker |
 | Tests | Vitest (rules, solver, levels), Playwright (touch playthroughs at Pixel 7 size, web app) |
+| CI | GitHub Actions on the GitHub copy: tests, build, deploy to Pages |
 | Android, iOS | Capacitor, in a later pull request |
 
 ```
