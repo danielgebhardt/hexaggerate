@@ -62,7 +62,12 @@ Check with `whoami`: `fjagent` means you are. Then these rules come first, over 
   checkpoint, so nothing is lost if the lab restarts. Keep "WIP:" at the start of the title until you're done.
 - **Checks:** no CI runs on lab pull requests. Run them yourself before you finish, and put the results in the pull
   request's description or a comment:
-  - _Fill in when the project has a toolchain, e.g. `npm ci`, `npm test`, `npm run build`._
+  - `npm ci`
+  - `npx tsc --noEmit`
+  - `npm test`
+  - `npm run build`
+  - `npx playwright install --only-shell chromium`
+  - `node e2e/webapp.cjs`
 - **Forgejo's API**, with your own token (no dollar signs in these blocks on purpose: Forgejo's repo templates would
   expand them). Your open pull requests, with their numbers:
   ```bash
