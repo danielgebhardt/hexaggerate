@@ -193,25 +193,34 @@ async function main() {
       if (errors.length) throw new Error('page errors: ' + errors.join('; '));
       await page.close();
     }
-    // --- fences: find a placement along the solution with a matching stack across a fence
+    // --- fences: the first fence level with a placement (along its solution) next to a
+    // matching stack across a fence
     {
-      const level = levelById('fence-01')!;
-      const c = compile(level);
-      const sol = storedMoves(c, level.solution!);
-      let s: State = initialState(c);
       let found = null as { k: number; m: Move; across: number } | null;
-      for (const [k, m] of sol.entries()) {
-        for (const lm of legalMoves(c, s)) {
-          const col = top(c.queue[s.tray[lm.slot]]);
-          for (const [i, j] of c.fences) {
-            const other = i === lm.cell ? j : j === lm.cell ? i : -1;
-            if (other >= 0 && s.stacks[other].length && top(s.stacks[other]) === col && !s.ice[other]) found ??= { k, m: lm, across: other };
+      let level: LevelDef | undefined;
+      let sol: Move[] = [];
+      for (const l of LEVELS.filter((x) => x.fences?.length)) {
+        const c = compile(l);
+        sol = storedMoves(c, l.solution!);
+        let s: State = initialState(c);
+        for (const [k, m] of sol.entries()) {
+          for (const lm of legalMoves(c, s)) {
+            const col = top(c.queue[s.tray[lm.slot]]);
+            for (const [i, j] of c.fences) {
+              const other = i === lm.cell ? j : j === lm.cell ? i : -1;
+              if (other >= 0 && s.stacks[other].length && top(s.stacks[other]) === col && !s.ice[other]) found ??= { k, m: lm, across: other };
+            }
           }
+          if (found) break;
+          s = place(c, s, m).state;
         }
-        if (found) break;
-        s = place(c, s, m).state;
+        if (found) {
+          level = l;
+          break;
+        }
       }
-      if (!found) throw new Error('fence-01: no placement next to a matching stack across a fence');
+      if (!found || !level) throw new Error('no fence level has a placement next to a matching stack across a fence');
+      console.log(`  (fence flow on ${level.id})`);
       const { page, cdp, errors } = await openLevel(ctx, url, level.id);
       let i: Info | null = null;
       for (const m of sol.slice(0, found.k)) i = await dragTo(page, cdp, m.slot, m.cell);
