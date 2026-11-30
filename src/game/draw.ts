@@ -160,6 +160,125 @@ export function drawIce(g: G, cx: number, cy: number, r: number, n: number, laye
 /** Where the ice count sits on a frozen stack of n tiles (relative to the cell centre). */
 export const iceBadge = (n: number, r: number) => ({ x: r * 0.78, y: -Math.max(0, n - 1) * stackStep(n, r) - r * 0.62 });
 
+/** Hex corners shared by a cell and its neighbour in direction d (DIRS order): indexes into hexCorners. */
+export const EDGE_CORNERS: [number, number][] = [
+  [1, 2],
+  [2, 3],
+  [3, 4],
+  [4, 5],
+  [5, 0],
+  [0, 1],
+];
+
+/**
+ * A fence on the edge from (x1, y1) to (x2, y2) (board-plane points, already tilted): two posts
+ * and two rails, standing `h` high. A shape, so it reads without colour.
+ */
+export function drawFence(g: G, x1: number, y1: number, x2: number, y2: number, h: number) {
+  // pull the ends in a little so neighbouring fences don't overlap at the corners
+  const ix = (x2 - x1) * 0.08;
+  const iy = (y2 - y1) * 0.08;
+  const ax = x1 + ix;
+  const ay = y1 + iy;
+  const bx = x2 - ix;
+  const by = y2 - iy;
+  const w = Math.max(2, h * 0.22);
+  // shadow on the board
+  g.lineStyle(w * 1.6, 0x000000, 0.3);
+  g.lineBetween(ax, ay + w * 0.5, bx, by + w * 0.5);
+  for (const [k, lift] of [
+    [0, 0.35],
+    [1, 0.8],
+  ] as [number, number][]) {
+    g.lineStyle(w * (k ? 1.15 : 1), UI.fenceDark, 1);
+    g.lineBetween(ax, ay - h * lift + w * 0.3, bx, by - h * lift + w * 0.3);
+    g.lineStyle(w * 0.75, UI.fence, 1);
+    g.lineBetween(ax, ay - h * lift, bx, by - h * lift);
+  }
+  for (const [x, y] of [
+    [ax, ay],
+    [bx, by],
+    [(ax + bx) / 2, (ay + by) / 2],
+  ]) {
+    g.fillStyle(UI.fenceDark, 1);
+    g.fillRect(x - w * 0.75, y - h, w * 1.5, h + w * 0.4);
+    g.fillStyle(UI.fenceLight, 1);
+    g.fillRect(x - w * 0.5, y - h - w * 0.4, w, h);
+  }
+}
+
+/** A colour pad: the socket tinted with its colour, its symbol, and a bright rim (drawn on the board). */
+export function drawPad(g: G, cx: number, cy: number, r: number, color: number) {
+  const c = TILE_COLORS[color];
+  g.fillStyle(c.dark, 0.9);
+  g.fillPoints(hexPoints(cx, cy, r * 0.84), true);
+  g.fillStyle(c.base, 0.75);
+  g.fillPoints(hexPoints(cx, cy - r * 0.03, r * 0.72), true);
+  g.lineStyle(Math.max(2, r * 0.07), c.light, 1);
+  g.strokePoints(hexPoints(cx, cy, r * 0.8), true);
+  drawGlyph(g, c.glyph, cx, cy, r * 0.3, mix(c.dark, 0x000000, 0.4), 0.85);
+}
+
+/** A portal: a swirl of rings in the socket (drawn on the board; the scene adds its number). */
+export function drawPortal(g: G, cx: number, cy: number, r: number) {
+  g.fillStyle(UI.portalDark, 1);
+  g.fillPoints(hexPoints(cx, cy, r * 0.84), true);
+  for (let k = 0; k < 4; k++) {
+    const rr = r * (0.72 - k * 0.15);
+    g.lineStyle(Math.max(1.5, r * 0.06), k % 2 ? UI.portal : UI.portalLight, 0.95 - k * 0.12);
+    g.strokeEllipse(cx + k * r * 0.03, cy - k * r * 0.02, rr * 1.7, rr * 1.7 * TILT);
+  }
+}
+
+/**
+ * The lock on a locked stack of n tiles standing on (cx, cy): two chains round the stack and a
+ * padlock in front, its body the key colour with the key colour's symbol (the scene adds the
+ * pin count).
+ */
+export function drawLock(g: G, cx: number, cy: number, r: number, n: number, key: number, alpha = 1) {
+  const step = stackStep(n, r);
+  const topY = cy - Math.max(0, n - 1) * step;
+  const midY = (topY + cy) / 2 + r * 0.1;
+  const w = Math.max(2, r * 0.09);
+  // chains: links along two slanted bands across the front of the stack
+  for (const [y0, y1] of [
+    [topY + r * 0.15, cy + r * 0.25],
+    [cy + r * 0.25, topY + r * 0.15],
+  ]) {
+    for (let k = 0; k <= 6; k++) {
+      const t = k / 6;
+      const x = cx - r * 0.95 + t * r * 1.9;
+      const y = y0 + (y1 - y0) * t;
+      g.lineStyle(w, UI.chainDark, alpha);
+      g.strokeEllipse(x, y, r * 0.3, r * 0.2);
+      g.lineStyle(w * 0.5, UI.chain, alpha);
+      g.strokeEllipse(x, y - w * 0.2, r * 0.26, r * 0.16);
+    }
+  }
+  // the padlock: shackle and body
+  const c = TILE_COLORS[key];
+  const bw = r * 0.78;
+  const bh = r * 0.62;
+  const bx = cx - bw / 2;
+  const by = midY - bh * 0.2;
+  g.lineStyle(w * 1.6, UI.chainDark, alpha);
+  g.beginPath();
+  g.arc(cx, by, bw * 0.3, Math.PI, 0);
+  g.strokePath();
+  g.lineStyle(w * 0.8, UI.chain, alpha);
+  g.beginPath();
+  g.arc(cx, by, bw * 0.3, Math.PI, 0);
+  g.strokePath();
+  g.fillStyle(UI.chainDark, alpha);
+  g.fillRoundedRect(bx - w * 0.6, by - w * 0.4, bw + w * 1.2, bh + w * 1.2, r * 0.12);
+  g.fillStyle(c.light, alpha);
+  g.fillRoundedRect(bx, by, bw, bh, r * 0.1);
+  drawFlatGlyph(g, c.glyph, cx, by + bh * 0.5, bh * 0.3, mix(c.dark, 0x000000, 0.35));
+}
+
+/** Where the pin count sits on a locked stack of n tiles (relative to the cell centre). */
+export const lockBadge = (n: number, r: number) => ({ x: r * 0.62, y: (-Math.max(0, n - 1) * stackStep(n, r)) / 2 + r * 0.55 });
+
 export function drawGlyph(g: G, kind: Glyph, cx: number, cy: number, r: number, color: number, alpha = 1) {
   g.fillStyle(color, alpha);
   const sy = TILT; // symbols lie on the tilted top face

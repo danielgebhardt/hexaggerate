@@ -20,7 +20,11 @@ import { LEVELS } from '../src/levels';
 import { dragTo, drawnMatches, idle, info, openLevel, root, start } from './lib';
 
 /** Levels that bring in something new (a rule, a kind of goal, an obstacle or a thicker one). */
-const INTRODUCES = ['basics-01', 'basics-02', 'basics-03', 'basics-04', 'basics-05', 'basics-16', 'crack-01', 'crack-03', 'ice-01', 'ice-03', 'ice-13'];
+const INTRODUCES = [
+  ...['basics-01', 'basics-02', 'basics-03', 'basics-04', 'basics-05', 'basics-16'],
+  ...['crack-01', 'crack-03', 'ice-01', 'ice-03', 'ice-13'],
+  ...['fence-01', 'fence-07', 'pad-01', 'lock-01', 'lock-03', 'portal-01', 'portal-07'],
+];
 
 const SAMPLE = LEVELS.filter((l, i) => INTRODUCES.includes(l.id) || parseId(l.id)?.pos === 1 || (i + 1) % 5 === 0);
 

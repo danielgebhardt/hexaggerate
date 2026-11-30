@@ -8,10 +8,14 @@
  *    broken cell takes a stack; undo puts the stone back
  *  - frozen stacks: a stack dropped on one snaps back; a burst beside it thaws it; undo
  *    across the thaw freezes it again
+ *  - fences: a matching stack across a fence doesn't pour
+ *  - colour pads: a stack of another colour dropped on a pad snaps back; its own colour lands
+ *  - padlocks: a key-colour burst opens a lock; undo locks it again
+ *  - portals: tiles pour through a portal, and the board is drawn as the rules say
  *
  *   npx tsx e2e/flows.ts
  */
-import { compile, hasEmptyCell, initialState, place, storedMoves } from '../src/core/engine';
+import { type State, compile, fitsPad, hasEmptyCell, initialState, legalMoves, place, storedMoves, top } from '../src/core/engine';
 import { playOnce } from '../src/core/players';
 import { mulberry32 } from '../src/core/rng';
 import type { GameEvent, LevelDef, Move } from '../src/core/types';
@@ -186,6 +190,102 @@ async function main() {
       // the same placement thaws it again
       i = await dragTo(page, cdp, last.slot, last.cell);
       check(i.ice[cell] === 0 && drawnMatches(i), 'replaying the placement thaws it again');
+      if (errors.length) throw new Error('page errors: ' + errors.join('; '));
+      await page.close();
+    }
+    // --- fences: find a placement along the solution with a matching stack across a fence
+    {
+      const level = levelById('fence-01')!;
+      const c = compile(level);
+      const sol = storedMoves(c, level.solution!);
+      let s: State = initialState(c);
+      let found = null as { k: number; m: Move; across: number } | null;
+      for (const [k, m] of sol.entries()) {
+        for (const lm of legalMoves(c, s)) {
+          const col = top(c.queue[s.tray[lm.slot]]);
+          for (const [i, j] of c.fences) {
+            const other = i === lm.cell ? j : j === lm.cell ? i : -1;
+            if (other >= 0 && s.stacks[other].length && top(s.stacks[other]) === col && !s.ice[other]) found ??= { k, m: lm, across: other };
+          }
+        }
+        if (found) break;
+        s = place(c, s, m).state;
+      }
+      if (!found) throw new Error('fence-01: no placement next to a matching stack across a fence');
+      const { page, cdp, errors } = await openLevel(ctx, url, level.id);
+      let i: Info | null = null;
+      for (const m of sol.slice(0, found.k)) i = await dragTo(page, cdp, m.slot, m.cell);
+      const before = (i ?? (await info(page))).stacks[found.across];
+      i = await dragTo(page, cdp, found.m.slot, found.m.cell);
+      check(i.stacks[found.across] === before && drawnMatches(i), `a matching stack across a fence (cell ${found.across}) does not pour`);
+      if (errors.length) throw new Error('page errors: ' + errors.join('; '));
+      await page.close();
+    }
+    // --- colour pads: a stack of another colour bounces off a pad; its own colour lands
+    {
+      const level = levelById('pad-01')!;
+      const c = compile(level);
+      const sol = storedMoves(c, level.solution!);
+      const { page, cdp, errors } = await openLevel(ctx, url, level.id);
+      let s: State = initialState(c);
+      let i = await info(page);
+      let tested = false;
+      let landed = false;
+      for (const [k, m] of sol.entries()) {
+        if (!tested) {
+          const pad = c.pad.findIndex((k, cell) => k >= 0 && !s.stacks[cell].length);
+          const slot = s.tray.findIndex((t) => t >= 0 && !fitsPad(c, c.queue[t], pad));
+          if (pad >= 0 && slot >= 0) {
+            const n = i.placements;
+            i = await dragTo(page, cdp, slot, pad);
+            check(i.placements === n && i.stacks[pad] === '', 'a stack of another colour dropped on a pad snaps back');
+            tested = true;
+          }
+        }
+        i = await dragTo(page, cdp, m.slot, m.cell);
+        if (c.pad[m.cell] >= 0 && !landed) {
+          check(i.placements === k + 1, 'a stack of the pad’s colour lands on it');
+          landed = true;
+        }
+        s = place(c, s, m).state;
+      }
+      if (!tested) throw new Error('pad-01: never a stack that doesn’t fit a free pad');
+      await page.waitForFunction(() => (window as any).__hex.play.info().overlay === 'win', null, { timeout: 8000 });
+      check(true, 'pad-01 won with its stored solution');
+      if (errors.length) throw new Error('page errors: ' + errors.join('; '));
+      await page.close();
+    }
+    // --- padlocks: the first lock level whose solution opens a lock before its last placement
+    {
+      const level = LEVELS.find((l) => l.locked?.length && upTo(l, (e) => e.type === 'thaw' && e.left === 0).moves.length < l.par)!;
+      console.log(`  (padlock flow on ${level.id})`);
+      const { page, cdp, errors } = await openLevel(ctx, url, level.id);
+      const { moves, event } = upTo(level, (e) => e.type === 'thaw' && e.left === 0);
+      const cell = (event as { cell: number }).cell;
+      let i = await info(page);
+      for (const m of moves.slice(0, -1)) i = await dragTo(page, cdp, m.slot, m.cell);
+      const before = i;
+      const last = moves[moves.length - 1];
+      i = await dragTo(page, cdp, last.slot, last.cell);
+      check(before.ice[cell] > 0 && i.ice[cell] === 0 && drawnMatches(i), `a key-colour burst opens the lock on cell ${cell}`);
+      await tapButton(page, cdp, i.buttons.undo);
+      i = await idle(page);
+      check(i.ice[cell] === before.ice[cell] && JSON.stringify(i.stacks) === JSON.stringify(before.stacks) && drawnMatches(i), 'undo locks it again');
+      if (errors.length) throw new Error('page errors: ' + errors.join('; '));
+      await page.close();
+    }
+    // --- portals: tiles pour through a portal
+    {
+      const level = levelById('portal-01')!;
+      const c = compile(level);
+      const { page, cdp, errors } = await openLevel(ctx, url, level.id);
+      const { moves, event } = upTo(level, (e) => e.type === 'pour' && c.portal[e.to] === e.from);
+      const pe = event as { from: number; to: number; count: number };
+      let i = await info(page);
+      for (const m of moves.slice(0, -1)) i = await dragTo(page, cdp, m.slot, m.cell);
+      const last = moves[moves.length - 1];
+      i = await dragTo(page, cdp, last.slot, last.cell);
+      check(drawnMatches(i), `tiles poured through the portal (cell ${pe.from} → ${pe.to}), and the board is drawn as the rules say`);
       if (errors.length) throw new Error('page errors: ' + errors.join('; '));
       await page.close();
     }

@@ -48,6 +48,17 @@ export const UI = {
   ice: 0x9fdcff,
   iceLight: 0xd8f3ff,
   iceEdge: 0xf2fbff,
+  /** Fences: warm wood. */
+  fence: 0xc08a4e,
+  fenceLight: 0xe3b27a,
+  fenceDark: 0x5e3d1c,
+  /** Portals: a violet swirl. */
+  portal: 0xa883ff,
+  portalLight: 0xe2d4ff,
+  portalDark: 0x2b1d55,
+  /** Locks: steel chains. */
+  chain: 0xd7dbe8,
+  chainDark: 0x4b5068,
   text: 0xf4f1ea,
   textDim: 0x9aa0c4,
   accent: 0xffc93d,
