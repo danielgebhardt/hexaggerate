@@ -22,7 +22,7 @@ export const TIERS: { greedy: Range; random: Range }[] = [
   { greedy: [175, 200], random: [10, 100] },
   { greedy: [140, 196], random: [4, 50] },
   { greedy: [95, 165], random: [1, 30] },
-  { greedy: [55, 125], random: [1, 20] },
+  { greedy: [55, 125], random: [0, 20] },
   { greedy: [20, 80], random: [0, 15] },
 ];
 

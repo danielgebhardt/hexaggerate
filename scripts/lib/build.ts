@@ -251,10 +251,10 @@ export function build(spec: Spec, seed: number): LevelDef {
   if (spec.pads)
     for (const a of takeCells(rng, cellsWhere(R, 'any'), int(rng, spec.pads.n), used))
       pads.push([a.q, a.r, pick(rng, [...(spec.pads.goalColor && goalColors ? goalColors : spec.colors)])]);
-  // portals: mirrored pairs, anywhere but stone
+  // portals: mirrored pairs, anywhere but stone (cracked stone too: the audit turns it into plain stone)
   const portals: [number, number, number, number][] = [];
   if (spec.portals) {
-    const stone = new Set(blocked.map(([q, r]) => `${q},${r}`));
+    const stone = new Set([...blocked, ...cracked].map(([q, r]) => `${q},${r}`));
     const ends = shuffle(rng, cellsInRadius(R).filter((a) => distance(a, ORIGIN) >= 2 && !stone.has(key(a)) && !stone.has(`${-a.q + 0},${-a.r + 0}`)));
     const taken = new Set<string>();
     for (const a of ends) {
