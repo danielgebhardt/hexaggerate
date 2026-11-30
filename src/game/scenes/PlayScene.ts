@@ -920,7 +920,7 @@ export class PlayScene extends Phaser.Scene {
           if (k < 2 && kind === 'frozen') drawIce(g, x, y, r, st.length, 2 - k);
           if (k < 2 && kind === 'locked') {
             drawLock(g, x, y, r, st.length, 0);
-            label(x + lockBadge(st.length, r).x, y + lockBadge(st.length, r).y, String(2 - k), UI.text);
+            label(x + r * 1.15, y - r * 0.2, String(2 - k), UI.text);
           }
         }
         if (k < 2) arrow(x + w * 0.15);
@@ -946,22 +946,32 @@ export class PlayScene extends Phaser.Scene {
       for (const x of xs) drawPad(g, x, y, r * 1.1, 0);
       drawStack(g, [1, 0], xs[1], y, r);
       drawStack(g, [0, 1], xs[2], y, r);
-      label(xs[1], y + r * 1.25, '✓', UI.good);
-      label(xs[2], y + r * 1.25, '✗', UI.bad);
+      label(xs[1] + r * 1.25, y - r * 0.3, '✓', UI.good).setFontSize(Math.round(20 * u));
+      label(xs[2] + r * 1.25, y - r * 0.3, '✗', UI.bad).setFontSize(Math.round(20 * u));
       caption = 'a pad takes only a stack of its top colour';
     } else {
       // two portal ends far apart, both "1": they are neighbours
-      for (const x of [xs[0], xs[2]]) {
-        drawPortal(g, x, y, r * 1.1);
-        g.fillStyle(UI.portalLight, 1).fillCircle(x, y + r * 0.75, r * 0.3);
-        label(x, y + r * 0.75, '1', UI.portalDark);
-      }
+      for (const x of [xs[0], xs[2]]) drawPortal(g, x, y, r * 1.1);
       drawStack(g, [1, 0, 0], xs[0], y, r);
       drawStack(g, [0], xs[2], y, r);
+      // the link: a low arc between the two stacks, and the numbered badges in front
       g.lineStyle(3 * u, UI.portalLight, 0.9);
       g.beginPath();
-      g.arc(0, y + r * 0.8, w * 0.3, Math.PI * 1.15, Math.PI * 1.85);
+      for (let k = 0; k <= 20; k++) {
+        const t = k / 20;
+        const px = xs[0] + r * 1.1 + (xs[2] - xs[0] - r * 2.2) * t;
+        const py = y - r * 0.4 - Math.sin(Math.PI * t) * r * 1.2;
+        if (k) g.lineTo(px, py);
+        else g.moveTo(px, py);
+      }
       g.strokePath();
+      const badges = this.add.graphics();
+      box.add(badges);
+      for (const x of [xs[0], xs[2]]) {
+        badges.fillStyle(UI.portalDark, 1).fillCircle(x, y + r * 0.62, r * 0.36);
+        badges.fillStyle(UI.portalLight, 1).fillCircle(x, y + r * 0.62, r * 0.3);
+        label(x, y + r * 0.62, '1', UI.portalDark);
+      }
       caption = 'the same number: they are neighbours';
     }
     label(0, y + 40 * u, caption, UI.textDim).setFontStyle('normal').setFontSize(Math.round(12 * u));

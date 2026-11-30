@@ -1,6 +1,7 @@
 /**
  * How alike two levels are, 0 (nothing shared) to 1 (the same): half the board layout (which
- * cells are stone, cracked stone, frozen or old towers, and which are free), half the
+ * cells are stone, cracked stone, frozen, locked, old towers, pads or portal ends, which edges
+ * are fenced, and which are free), half the
  * queue (as a multiset of stacks) and goal. Levels on different board sizes share nothing.
  */
 import type { LevelDef } from '../../src/core/types';
@@ -27,6 +28,10 @@ const layout = (l: LevelDef) => [
   ...(l.cracked ?? []).map(([q, r]) => `x${q},${r}`),
   ...(l.frozen ?? []).map(([q, r]) => `*${q},${r}`),
   ...(l.start ?? []).map(([q, r]) => `t${q},${r}`),
+  ...(l.locked ?? []).map(([q, r]) => `l${q},${r}`),
+  ...(l.pads ?? []).map(([q, r, k]) => `p${q},${r}${k}`),
+  ...(l.fences ?? []).map((f) => `f${f.join(',')}`),
+  ...(l.portals ?? []).map((p) => `o${p.join(',')}`),
 ];
 
 export function similarity(a: LevelDef, b: LevelDef): number {
