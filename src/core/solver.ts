@@ -16,8 +16,9 @@
  *
  * Frozen stacks: a stack under n layers of ice thaws only after n bursts next to it, and
  * before anything has thawed every burst is made of never-frozen tiles. So its tiles count
- * only if the never-frozen tiles (plus those of stacks that could thaw with less ice) could
- * make n bursts (BURST tiles of one colour each). Where stacks are is still ignored.
+ * only if the never-frozen tiles (plus those of stacks that could thaw first) could make n
+ * bursts (BURST tiles of one colour each); a locked stack needs n bursts of its key colour.
+ * Where stacks are is still ignored.
  *
  * Pruning, all exact:
  *  - tray slots holding identical stacks are tried once;
@@ -210,19 +211,18 @@ export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): 
   board.fill(0);
   let boardTotal = 0;
   // frozen stacks, by ice: their tiles only count once enough bursts are possible to thaw them
-  let frozen: { ice: number; tiles: number[]; total: number }[] | null = null;
+  let frozen: { ice: number; key: number; tiles: number[]; total: number; on: boolean }[] | null = null;
   for (let i = 0; i < s.stacks.length; i++) {
     const st = s.stacks[i];
     if (s.ice[i]) {
       const tiles = Array(C).fill(0);
       for (let h = 0; h < st.length; h++) tiles[st[h]]++;
-      (frozen ??= []).push({ ice: s.ice[i], tiles, total: st.length });
+      (frozen ??= []).push({ ice: s.ice[i], key: c.key[i], tiles, total: st.length, on: false });
       continue;
     }
     boardTotal += st.length;
     for (let h = 0; h < st.length; h++) board[st[h]]++;
   }
-  frozen?.sort((a, b) => a.ice - b.ice);
   const avail = t.avail;
   for (let k = 1; k < options.length; k++) {
     for (const v of options[k]) {
@@ -230,19 +230,27 @@ export function lowerBound(c: Compiled, s: State, t: SolverTables = tables(c)): 
       for (let col = 0; col < C; col++) avail[col] = board[col] + v[col];
       if (frozen) {
         // Before the first stack thaws, every burst is made of tiles that were never frozen;
-        // a stack with ice n needs n bursts next to it first; a thawed stack's tiles can then
-        // help thaw the next. So a stack can only ever thaw if the tiles of the never-frozen
-        // and the earlier-thawed stacks could make n bursts.
+        // a stack with ice n needs n bursts next to it first (a locked one: n bursts of its
+        // key colour); a thawed stack's tiles can then help thaw the next. So a stack can only
+        // ever thaw if the tiles of the never-frozen and the earlier-thawed stacks could make
+        // those bursts. Repeat until no more stacks can join (a fixpoint).
+        for (const f of frozen) f.on = false;
         let bursts = 0;
         for (let col = 0; col < C; col++) bursts += Math.floor(avail[col] / BURST);
-        for (const f of frozen) {
-          if (f.ice > bursts) break;
-          bursts = 0;
-          for (let col = 0; col < C; col++) {
-            avail[col] += f.tiles[col];
-            bursts += Math.floor(avail[col] / BURST);
+        for (let grew = true; grew; ) {
+          grew = false;
+          for (const f of frozen) {
+            if (f.on) continue;
+            const can = f.key < 0 ? bursts : Math.floor(avail[f.key] / BURST);
+            if (f.ice > can) continue;
+            f.on = grew = true;
+            bursts = 0;
+            for (let col = 0; col < C; col++) {
+              avail[col] += f.tiles[col];
+              bursts += Math.floor(avail[col] / BURST);
+            }
+            total += f.total;
           }
-          total += f.total;
         }
       }
       let ok = true;

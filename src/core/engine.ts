@@ -19,8 +19,16 @@ export interface Compiled {
   cracks0: number[];
   /** Ice on each cell at the start (frozen stacks), 0 = none. */
   ice0: number[];
-  /** The level has cracked stone or frozen stacks. */
+  /** The level has cracked stone, frozen or locked stacks (anything with a count in State). */
   obstacles: boolean;
+  /** key[i]: the colour id whose bursts take pins off the locked stack on cell i; -1: any burst (ice). */
+  key: number[];
+  /** pad[i]: colour id of the colour pad on cell i (only a stack with that top colour goes there), or -1. */
+  pad: number[];
+  /** portal[i]: the cell linked to cell i by a portal, or -1. */
+  portal: number[];
+  /** Fenced edges, as pairs of cell indexes (for drawing; nb already leaves them out). */
+  fences: [number, number][];
   /** nb[i][d]: index of the neighbour of cell i in direction d (DIRS order), or -1. */
   nb: number[][];
   /** The queue, as colour ids bottom to top. */
@@ -77,11 +85,39 @@ export function compile(level: LevelDef): Compiled {
   const blocked = cells.map(() => false);
   for (const [q, r] of level.blocked ?? []) blocked[at(q, r, 'blocked')] = true;
   const nb = cells.map((a) => DIRS.map((d) => index.get(cellKey(a.q + d.q, a.r + d.r)) ?? -1));
+  // fences: the two cells stop being neighbours
+  const fences: [number, number][] = [];
+  for (const [q1, r1, q2, r2] of level.fences ?? []) {
+    const i = at(q1, r1, 'fence');
+    const j = at(q2, r2, 'fence');
+    const d = nb[i].indexOf(j);
+    if (d < 0) throw new Error(`${level.id}: fence between ${q1},${r1} and ${q2},${r2}, which aren't neighbours`);
+    if (fences.some(([a, b]) => (a === i && b === j) || (a === j && b === i))) throw new Error(`${level.id}: two fences on one edge`);
+    nb[i][d] = -1;
+    nb[j][nb[j].indexOf(i)] = -1;
+    fences.push([i, j]);
+  }
+  // portals: the two cells are neighbours as well (a 7th neighbour, after the six directions)
+  const portal = cells.map(() => -1);
+  for (const [q1, r1, q2, r2] of level.portals ?? []) {
+    const i = at(q1, r1, 'portal');
+    const j = at(q2, r2, 'portal');
+    if (i === j || DIRS.some((d) => cells[i].q + d.q === cells[j].q && cells[i].r + d.r === cells[j].r))
+      throw new Error(`${level.id}: portal ends ${q1},${r1} and ${q2},${r2} must be apart`);
+    if (portal[i] >= 0 || portal[j] >= 0) throw new Error(`${level.id}: two portals on one cell`);
+    if (blocked[i] || blocked[j]) throw new Error(`${level.id}: portal on stone at ${q1},${r1} or ${q2},${r2}`);
+    portal[i] = j;
+    portal[j] = i;
+    nb[i].push(j);
+    nb[j].push(i);
+  }
   const queue = level.queue.map(parseStack);
   for (const [k, st] of queue.entries()) if (!st.length) throw new Error(`${level.id}: queue stack ${k} is empty`);
   let max = 0;
   for (const st of queue) for (const c of st) max = Math.max(max, c);
-  for (const [, , st] of [...(level.start ?? []), ...(level.frozen ?? [])]) for (const c of parseStack(st)) max = Math.max(max, c);
+  for (const [, , st] of [...(level.start ?? []), ...(level.frozen ?? []), ...(level.locked ?? [])]) for (const c of parseStack(st)) max = Math.max(max, c);
+  for (const [, , , k] of level.locked ?? []) max = Math.max(max, colorId(k));
+  for (const [, , k] of level.pads ?? []) max = Math.max(max, colorId(k));
   const goalColors: number[] = [];
   for (const [ch, n] of Object.entries(level.goal.colors ?? {})) {
     const id = colorId(ch);
@@ -116,13 +152,22 @@ export function compile(level: LevelDef): Compiled {
     ice0[claim(q, r, 'frozen stack')] = count(n, 'ice', q, r);
     if (!st.length) throw new Error(`${level.id}: empty frozen stack at ${q},${r}`);
   }
+  const key = cells.map(() => -1);
+  for (const [q, r, st, k, n] of level.locked ?? []) {
+    const i = claim(q, r, 'locked stack');
+    ice0[i] = count(n, 'pins', q, r);
+    key[i] = colorId(k);
+    if (!st.length) throw new Error(`${level.id}: empty locked stack at ${q},${r}`);
+  }
+  const pad = cells.map(() => -1);
+  for (const [q, r, k] of level.pads ?? []) pad[claim(q, r, 'colour pad')] = colorId(k);
   const obstacles = cracks0.some((n) => n > 0) || ice0.some((n) => n > 0);
-  return { level, cells, blocked, cracks0, ice0, obstacles, nb, queue, goalTotal, goalColors, colors };
+  return { level, cells, blocked, cracks0, ice0, obstacles, key, pad, portal, fences, nb, queue, goalTotal, goalColors, colors };
 }
 
 export function initialState(c: Compiled): State {
   const stacks: number[][] = c.cells.map(() => []);
-  for (const [q, r, st] of [...(c.level.start ?? []), ...(c.level.frozen ?? [])]) {
+  for (const [q, r, st] of [...(c.level.start ?? []), ...(c.level.frozen ?? []), ...(c.level.locked ?? [])]) {
     const i = c.cells.findIndex((a) => a.q === q && a.r === r);
     stacks[i] = parseStack(st);
   }
@@ -179,15 +224,18 @@ export const totalRuns = (stacks: number[][]) => stacks.reduce((a, st) => a + ru
  * cascade live:
  *
  *   1. worklist = [placed]
- *   2. take the first cell X off the worklist; skip it if it is empty or frozen;
+ *   2. take the first cell X off the worklist; skip it if it is empty or frozen (or locked);
  *      c = X's top colour
- *   3. for each neighbour N of X (DIRS order) that is not frozen and whose top colour is c:
+ *   3. for each neighbour N of X (DIRS order, then its portal partner; fenced edges don't count)
+ *      that is not frozen and whose top colour is c:
  *      move N's whole top run onto X (a pour), and add N to the end of the worklist unless
  *      it's already there
  *   4. if X's top run is now BURST or more, remove it (a burst) and count it. Then, for each
  *      neighbour N of X (DIRS order):
  *        - cracked stone loses one crack (a crack event); at 0 it breaks: an empty cell
  *        - a frozen stack loses one layer of ice (a thaw event); at 0 it thaws
+ *        - a locked stack loses one pin (a thaw event) only if c is its key colour; at 0 it
+ *          unlocks (thaws)
  *      then add X to the end of the worklist again, and after it every stack that just
  *      thawed (DIRS order), so a thawed stack pulls its matching neighbours straight away
  *   5. repeat until the worklist is empty
@@ -249,7 +297,7 @@ export function resolve(c: Compiled, b: Board, placed: number): GameEvent[] {
           const nn = nb[d];
           if (nn < 0) continue;
           if (cracks[nn]) events.push({ type: 'crack', cell: nn, by: x, left: --cracks[nn] });
-          else if (ice[nn]) {
+          else if (ice[nn] && (c.key[nn] < 0 || c.key[nn] === color)) {
             events.push({ type: 'thaw', cell: nn, by: x, left: --ice[nn] });
             if (!ice[nn]) thawed |= 1 << d;
           }
@@ -294,6 +342,9 @@ export function cloneState(s: State): State {
 /** A stack can be placed on cell i: not stone (plain or cracked) and nothing on it. */
 export const isOpen = (c: Compiled, s: Pick<State, 'stacks' | 'cracks'>, i: number) => !c.blocked[i] && !s.cracks[i] && !s.stacks[i].length;
 
+/** This stack may go on open cell i: no colour pad there, or the pad is the stack's top colour. */
+export const fitsPad = (c: Compiled, stack: number[], i: number) => c.pad[i] < 0 || c.pad[i] === stack[stack.length - 1];
+
 /** The potential that every cascade event lowers by exactly 1 (see resolve). */
 export const potential = (b: Pick<Board, 'stacks' | 'cracks' | 'ice'>) =>
   totalRuns(b.stacks) + b.cracks.reduce((a, x) => a + x, 0) + b.ice.reduce((a, x) => a + x, 0);
@@ -305,6 +356,7 @@ export function checkMove(c: Compiled, s: State, m: Move): string | null {
   if (c.blocked[m.cell]) return 'cell is blocked';
   if (s.cracks[m.cell]) return 'cell is cracked stone';
   if (s.stacks[m.cell].length) return 'cell is taken';
+  if (!fitsPad(c, c.queue[s.tray[m.slot]], m.cell)) return 'the colour pad takes only its own colour';
   if (status(c, s) !== 'playing') return 'level is over';
   return null;
 }
@@ -338,14 +390,25 @@ export function goalMet(c: Compiled, cleared: number[]): boolean {
 
 export const hasEmptyCell = (c: Compiled, s: State) => s.stacks.some((_, i) => isOpen(c, s, i));
 
+/** Some tray stack can be placed somewhere (an open cell, and its pad, if any, fits). */
+export function canPlace(c: Compiled, s: State): boolean {
+  for (let i = 0; i < c.cells.length; i++) {
+    if (!isOpen(c, s, i)) continue;
+    if (c.pad[i] < 0) return true;
+    for (const t of s.tray) if (t >= 0 && fitsPad(c, c.queue[t], i)) return true;
+  }
+  return false;
+}
+
 /**
- * Won as soon as the goal is met (win beats lose). Lost when the tray has stacks but no
- * empty cell is left, or when the queue and tray are used up before the goal is met.
+ * Won as soon as the goal is met (win beats lose). Lost when the tray has stacks but none of
+ * them can be placed (no empty cell left, or only colour pads they don't fit), or when the
+ * queue and tray are used up before the goal is met.
  */
 export function status(c: Compiled, s: State): Status {
   if (goalMet(c, s.cleared)) return 'won';
   if (!s.tray.some((t) => t >= 0)) return 'lost';
-  if (!hasEmptyCell(c, s)) return 'lost';
+  if (!canPlace(c, s)) return 'lost';
   return 'playing';
 }
 
@@ -368,7 +431,10 @@ export function legalMoves(c: Compiled, s: State, distinct = false): Move[] {
     slots.push(k);
   }
   const out: Move[] = [];
-  for (const slot of slots) for (let cell = 0; cell < c.cells.length; cell++) if (isOpen(c, s, cell)) out.push({ slot, cell });
+  for (const slot of slots) {
+    const st = c.queue[s.tray[slot]];
+    for (let cell = 0; cell < c.cells.length; cell++) if (isOpen(c, s, cell) && fitsPad(c, st, cell)) out.push({ slot, cell });
+  }
   return out;
 }
 
