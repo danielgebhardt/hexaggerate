@@ -56,13 +56,21 @@ for (const level of todo) {
       st = res.state;
     }
   }
-  const audit = c.obstacles && typeof par === 'number' ? auditLevel(level, { par, random, greedy }, 1_000_000) : [];
+  const audit = typeof par === 'number' ? auditLevel(level, { par, random, greedy }, 1_000_000) : [];
   const cracked = level.cracked?.length ?? 0;
   const frozen = level.frozen?.length ?? 0;
+  const extra = [
+    level.fences?.length ? `${level.fences.length} fence edges` : '',
+    level.pads?.length ? `${level.pads.length} pads` : '',
+    level.locked?.length ? `${level.locked.length} locked` : '',
+    level.portals?.length ? `${level.portals.length} portals` : '',
+  ].filter(Boolean);
   const p = parseId(level.id);
   const num = p ? levelNumber(p.set, p.pos) : 0;
-  const auditText = audit.map((a) => `${a.kind === 'cracked' ? 'wall' : 'ice'} ${a.matters ? '✓' : '✗'}${a.why}`).join(', ');
-  const obstacles = cracked + frozen ? `${cracked ? `${cracked} cracked (broke ${broke})` : ''}${cracked && frozen ? ', ' : ''}${frozen ? `${frozen} frozen (thawed ${thawed})` : ''}: ${auditText}` : '–';
+  const label: Record<string, string> = { cracked: 'wall', frozen: 'ice', fence: 'fence', pad: 'pad', locked: 'lock', portal: 'portal' };
+  const auditText = audit.map((a) => `${label[a.kind]} ${a.matters ? '✓' : '✗'}${a.why}`).join(', ');
+  const parts = [cracked ? `${cracked} cracked (broke ${broke})` : '', frozen ? `${frozen} frozen (thawed ${thawed})` : '', ...extra].filter(Boolean);
+  const obstacles = parts.length ? `${parts.join(', ')}: ${auditText}` : '–';
   const losses = greedy === 200 ? '–' : `${full} full, ${out} out of stacks`;
   if (md) {
     console.log(`| ${num} | ${level.id} | ${level.name} | ${par}${par === level.par ? '' : ` (stored ${level.par}!)`} | ${r.nodes} / ${(ms / 1000).toFixed(2)}s | ${random} | ${greedy} | ${losses} | ${obstacles} |`);
