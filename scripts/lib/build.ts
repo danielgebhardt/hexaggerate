@@ -234,7 +234,9 @@ export function build(spec: Spec, seed: number): LevelDef {
     for (const a of cells) {
       const size = int(rng, spec.locked.size);
       const st = makeStack(rng, pool, size, size >= 4 && rng() < 0.5 ? 2 : 1, goalColors ? pick(rng, [...goalColors]) : pick(rng, [...spec.colors]));
-      if (st) locked.push([a.q, a.r, st, pick(rng, [...spec.colors]), locked.length ? int(rng, spec.locked.pins) : spec.locked.pins[1]]);
+      // the key is a colour not in the stack (its own tiles can't help open it), if there is one
+      const keys = [...spec.colors].filter((ch) => !st.includes(ch));
+      if (st) locked.push([a.q, a.r, st, pick(rng, keys.length ? keys : [...spec.colors]), locked.length ? int(rng, spec.locked.pins) : spec.locked.pins[1]]);
     }
   }
   // old towers
