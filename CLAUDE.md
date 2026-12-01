@@ -39,7 +39,8 @@
 - Commands:
   - `pnpm install --frozen-lockfile`: install exactly what `pnpm-lock.yaml` says (downloads no browsers).
   - `pnpm dev`: dev server on the network (no service worker in dev). `?level=basics-03` opens a level directly;
-    `?debug` (or 5 quick taps in the top-left corner) opens the diagnostics panel.
+    `?debug` (or 5 quick taps in the top-left corner) opens the diagnostics panel. `?speed=4` plays the board's
+    animations 4x as fast (1 to 10; PlayScene's tweens and clock `timeScale`).
   - `pnpm exec tsc --noEmit`: typecheck. `pnpm test`: unit tests (Vitest, about 20 s; it re-proves all 174 pars).
   - `pnpm build`: typecheck, then the production build into `dist/`.
   - `pnpm exec playwright install --only-shell chromium`: once, the browser for the e2e checks
@@ -49,9 +50,10 @@
     size, the drawn board checked after every drag: a win at par with 3 stars), `e2e/flows.ts` (undo, restart,
     snap-back, tap to place, a loss, a stone breaking, a stack thawing, undo across both, then a fence, a colour pad,
     a padlock and a portal) and `node e2e/webapp.cjs` (installable, service worker, offline). The sample: the first
-    level of each set, every level that introduces something, every fifth level (45 levels). About 18 minutes.
-    `pnpm e2e:all` plays all 174 (about an hour). `pnpm exec tsx e2e/play.ts basics-02 --shots` runs one level
-    and saves screenshots to `e2e/shots/` (gitignored).
+    level of each set, every level that introduces something, every fifth level (45 levels). The e2e scripts open
+    levels at `?speed=4` (`E2E_SPEED=1` for phone speed). About 11 minutes; `pnpm e2e:all` plays all 174 (about 40
+    minutes). `pnpm exec tsx e2e/play.ts basics-02 --shots` runs one level and saves screenshots to `e2e/shots/`
+    (gitignored).
   - `pnpm levels`: per level, the solver's par and effort, random/greedy bot wins out of 200, how greedy loses,
     and the obstacle audit (not asserted). `pnpm levels --md` prints a markdown table.
   - `pnpm levels:verify`: re-proves every par with the solver and replays every stored solution (pnpm test
