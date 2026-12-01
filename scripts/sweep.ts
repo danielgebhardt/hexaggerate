@@ -2,7 +2,7 @@
  * Explore the generator's parameter space: build a few candidates per spec variant and print
  * their full evaluation (no targets applied). For designing specs, not for making levels.
  *
- *   npx tsx scripts/sweep.ts <variant-name> [seeds]
+ *   pnpm exec tsx scripts/sweep.ts <variant-name> [seeds]
  */
 import { type Spec, build } from './lib/build';
 import { evaluate } from './lib/evaluate';

@@ -15,15 +15,19 @@
 
 ## Stack and commands
 - TypeScript, [Phaser 4](https://phaser.io), Vite, Vitest, tsx; Playwright for the e2e checks. Node 24 (`.nvmrc`).
-  Every dependency is pinned exactly (`.npmrc`: `save-exact=true`); `playwright` must stay an exact dev dependency.
+  pnpm 12 from Corepack (`packageManager` in package.json). Every dependency is pinned exactly (`saveExact` in
+  `pnpm-workspace.yaml`); `playwright` must stay an exact dev dependency. Shared versions come from the catalog
+  `@kahlani84/pnpm-config` (a config dependency): `catalog:` (default) or `catalog:game` (phaser) in package.json;
+  don't change the catalog's versions here. Phaser's agent skills are denied (`permissions`), as is esbuild's build
+  script (`allowBuilds`); never approve a dependency's skills.
 - `@capacitor/core`, `preferences`, `haptics` and `status-bar` are dependencies already: `src/game/platform.ts` and
   `save.ts` use their web fallbacks (localStorage, `navigator.vibrate`). Not here yet, on purpose: the Capacitor
   `android/` and `ios/` projects, the app id, icon/splash scripts, keystore and their CI builds. They come in a
   later pull request.
 - CI: `.github/workflows/pages.yml` runs only on the GitHub copy (filled from Forgejo; no CI runs on lab pull
-  requests). On every push to `main` it runs `npm ci`, `npm test` and `npm run build`, then deploys `dist/` to GitHub
-  Pages, which is how the owner plays it on a phone. It needs Settings → Pages → Source = GitHub Actions. The e2e
-  checks don't run there; run them yourself.
+  requests). On every push to `main` it runs `pnpm install --frozen-lockfile`, `pnpm test` and `pnpm build`, then
+  deploys `dist/` to GitHub Pages, which is how the owner plays it on a phone. It needs Settings → Pages → Source =
+  GitHub Actions. The e2e checks don't run there; run them yourself.
 - No image or audio files committed: everything is drawn with Phaser Graphics (`src/game/draw.ts`), sounds are
   synthesised with WebAudio (`src/game/audio.ts`), and the web-app icons are rasterised at build time
   (`scripts/lib/iconart.ts`). Renders at devicePixelRatio, portrait only, respects safe-area insets.
@@ -33,24 +37,25 @@
 - iOS Home Screen web apps report `vibrate` in navigator but leave it undefined: `buzz()` in `platform.ts` checks it
   is a function and swallows errors (`tests/platform.test.ts`, carried over from Blockers).
 - Commands:
-  - `npm ci`: install exactly what `package-lock.json` says (downloads no browsers).
-  - `npm run dev`: dev server on the network (no service worker in dev). `?level=basics-03` opens a level directly;
+  - `pnpm install --frozen-lockfile`: install exactly what `pnpm-lock.yaml` says (downloads no browsers).
+  - `pnpm dev`: dev server on the network (no service worker in dev). `?level=basics-03` opens a level directly;
     `?debug` (or 5 quick taps in the top-left corner) opens the diagnostics panel.
-  - `npx tsc --noEmit`: typecheck. `npm test`: unit tests (Vitest, about 10 s; it re-proves all 74 pars).
-  - `npm run build`: typecheck, then the production build into `dist/`.
-  - `npx playwright install --only-shell chromium`: once, the browser for the e2e checks (`PLAYWRIGHT_BROWSERS_PATH`
-    is respected). The e2e scripts use `PW_CHROMIUM` or `/opt/pw-browsers/chromium` instead when set/present.
-  - `npm run e2e`: build, then `e2e/play.ts` (a sample of levels' stored solutions with real touch drags at Pixel 7
+  - `pnpm exec tsc --noEmit`: typecheck. `pnpm test`: unit tests (Vitest, about 10 s; it re-proves all 74 pars).
+  - `pnpm build`: typecheck, then the production build into `dist/`.
+  - `pnpm exec playwright install --only-shell chromium`: once, the browser for the e2e checks
+    (`PLAYWRIGHT_BROWSERS_PATH` is respected). The e2e scripts use `PW_CHROMIUM` or `/opt/pw-browsers/chromium`
+    instead when set/present.
+  - `pnpm e2e`: build, then `e2e/play.ts` (a sample of levels' stored solutions with real touch drags at Pixel 7
     size, the drawn board checked after every drag: a win at par with 3 stars), `e2e/flows.ts` (undo, restart,
     snap-back, tap to place, a loss, a stone breaking, a stack thawing, undo across both) and `node e2e/webapp.cjs`
     (installable, service worker, offline). The sample: the first level of each set, every level that introduces
-    something, every fifth level (22 levels). About 9 minutes. `npm run e2e:all` plays all 74 (about 30 minutes).
-    `npx tsx e2e/play.ts basics-02 --shots` runs one level and saves screenshots to `e2e/shots/` (gitignored).
-  - `npm run levels`: per level, the solver's par and effort, random/greedy bot wins out of 200, how greedy loses,
-    and the obstacle audit (not asserted). `-- --md` prints a markdown table.
-  - `npm run levels:verify`: re-proves every par with the solver and replays every stored solution (npm test
+    something, every fifth level (22 levels). About 9 minutes. `pnpm e2e:all` plays all 74 (about 30 minutes).
+    `pnpm exec tsx e2e/play.ts basics-02 --shots` runs one level and saves screenshots to `e2e/shots/` (gitignored).
+  - `pnpm levels`: per level, the solver's par and effort, random/greedy bot wins out of 200, how greedy loses,
+    and the obstacle audit (not asserted). `pnpm levels --md` prints a markdown table.
+  - `pnpm levels:verify`: re-proves every par with the solver and replays every stored solution (pnpm test
     replays and re-proves them too, with a smaller budget).
-  - `npm run generate`: the level generator (below). `npx tsx scripts/freeze.ts`: freeze new levels.
+  - `pnpm generate`: the level generator (below). `pnpm exec tsx scripts/freeze.ts`: freeze new levels.
 
 ## Workflow
 - Work on a branch; changes reach `main` through a pull request the owner merges in Forgejo.
@@ -59,8 +64,8 @@
   `src/levels/levels.lock.json` (`tests/levels.test.ts` fails if one changes; basics-01 … 05 are also pinned by hash
   in the test). Make a new level instead. Names and tips aren't frozen.
 - **Sets are append-only** (`src/core/sets.ts`): a new set (level 75 on) goes at the end with its own id prefix;
-  never resize a shipped set. Add its specs to `scripts/lib/specs.ts`, run `npm run generate -- --only '^key-'`,
-  check `npm run levels`, then `npx tsx scripts/freeze.ts` and commit `levels.json` and the lock file.
+  never resize a shipped set. Add its specs to `scripts/lib/specs.ts`, run `pnpm generate --only '^key-'`,
+  check `pnpm levels`, then `pnpm exec tsx scripts/freeze.ts` and commit `levels.json` and the lock file.
 
 ## Game rules (pure TS in `src/core`, no Phaser)
 - **Board:** pointy-top hexes in axial coordinates (q, r), r growing downwards. A level's board is every cell within

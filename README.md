@@ -44,7 +44,7 @@ Source of truth: the home lab's Forgejo (`https://git.lab.dgebhardt.com/daniel/h
 | 125–149 | Padlocks | Locked stacks that only their key colour opens |
 | 150–174 | Portals | Numbered pairs of far cells that are neighbours |
 
-Levels 1–5 were made by hand. The rest were made by a generator (`npm run generate`) from per-level specs: it keeps
+Levels 1–5 were made by hand. The rest were made by a generator (`pnpm generate`) from per-level specs: it keeps
 a candidate only if the solver proves its par within about a second, two simple bots (random and greedy) win about
 as often as the level's place in the difficulty curve asks, every obstacle changes the par or the bots' wins, and it
 isn't a near-copy of another level. Every shipped level is frozen by hash (`src/levels/levels.lock.json`).
@@ -54,19 +54,19 @@ isn't a near-copy of another level. Every shipped level is frozen by hash (`src/
 You need Node 24 (`.nvmrc`).
 
 ```bash
-npm ci                 # install the exact versions in package-lock.json
-npm run dev            # open the printed URL; use your browser's phone emulation
-                       #   ?level=basics-03 opens a level, ?debug shows the diagnostics panel
-npm test               # rules, solver vs brute force, every level's stored solution and frozen hash, undo, stars
-npm run build          # typecheck + production build into dist/
-npx playwright install --only-shell chromium   # once: the browser for the e2e checks
-npm run e2e            # plays a sample of levels with touch drags, UI flows, and the web-app check
-npm run e2e:all        # plays all 174 levels with touch drags
-npm run levels         # pars, solver effort, bot win rates and the obstacle audit per level
-npm run levels:verify  # re-proves every par with the solver
+pnpm install --frozen-lockfile # install the exact versions in pnpm-lock.yaml
+pnpm dev                       # open the printed URL; use your browser's phone emulation
+                               #   ?level=basics-03 opens a level, ?debug shows the diagnostics panel
+pnpm test                      # rules, solver vs brute force, every level's stored solution and frozen hash, undo, stars
+pnpm build                     # typecheck + production build into dist/
+pnpm exec playwright install --only-shell chromium   # once: the browser for the e2e checks
+pnpm e2e                       # plays a sample of levels with touch drags, UI flows, and the web-app check
+pnpm e2e:all                   # plays all 174 levels with touch drags
+pnpm levels                    # pars, solver effort, bot win rates and the obstacle audit per level
+pnpm levels:verify             # re-proves every par with the solver
 ```
 
-To try it on a phone during development, run `npm run dev` and open the network URL on a phone on the same network.
+To try it on a phone during development, run `pnpm dev` and open the network URL on a phone on the same network.
 
 ## Play it on a phone
 
@@ -123,4 +123,4 @@ e2e/             play.ts, flows.ts (Playwright, real touches), webapp.cjs (insta
 overestimate: a tile can only burst if it's on the board, a colour only bursts ten at a time, and stacks arrive in a
 fixed order. A transposition table skips positions already ruled out. The tests cross-check it against plain brute
 force on hundreds of tiny boards, and assert each level's par exactly. The bound knows nothing about *where* stacks
-go, so the solver is fast only when a level's tile supply is tight; `npm run levels` shows how hard it worked.
+go, so the solver is fast only when a level's tile supply is tight; `pnpm levels` shows how hard it worked.

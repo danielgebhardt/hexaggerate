@@ -26,16 +26,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: npm
+
+      - name: pnpm (Corepack, the version in package.json's packageManager)
+        run: corepack enable
 
       - name: Install
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Test (rules, solver vs brute force, every level's par)
-        run: npm test
+        run: pnpm test
 
       - name: Build web app
-        run: npm run build
+        run: pnpm build
 
       - uses: actions/upload-pages-artifact@v5
         with:

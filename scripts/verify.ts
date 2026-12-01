@@ -1,10 +1,10 @@
 /**
  * Re-prove every level's par with the solver, and replay every stored solution.
- * npm test does the same with a 1M-node budget; this uses 5M and prints each level's effort.
+ * pnpm test does the same with a 1M-node budget; this uses 5M and prints each level's effort.
  * Exits 1 on any mismatch.
  *
- *   npm run levels:verify               # every level
- *   npm run levels:verify -- '^ice-'    # some levels (regex on ids)
+ *   pnpm levels:verify          # every level
+ *   pnpm levels:verify '^ice-'  # some levels (regex on ids)
  */
 import { compile, initialState, place, status, storedMoves } from '../src/core/engine';
 import { solve } from '../src/core/solver';

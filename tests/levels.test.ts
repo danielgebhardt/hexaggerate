@@ -139,7 +139,7 @@ describe('levels', () => {
     });
   }
 
-  // The solver re-proves every par (about 6 s in all; npm run levels:verify does the same with a bigger budget).
+  // The solver re-proves every par (about 6 s in all; pnpm levels:verify does the same with a bigger budget).
   for (const level of LEVELS)
     it(`the solver re-proves ${level.id}'s par ${level.par}`, () => {
       const c = compile(level);

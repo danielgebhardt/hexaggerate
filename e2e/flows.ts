@@ -13,7 +13,7 @@
  *  - padlocks: a key-colour burst opens a lock; undo locks it again
  *  - portals: tiles pour through a portal, and the board is drawn as the rules say
  *
- *   npx tsx e2e/flows.ts
+ *   pnpm exec tsx e2e/flows.ts
  */
 import { type State, compile, fitsPad, hasEmptyCell, initialState, legalMoves, place, storedMoves, top } from '../src/core/engine';
 import { playOnce } from '../src/core/players';

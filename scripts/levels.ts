@@ -3,10 +3,10 @@
  * how often a random and a greedy placer win out of 200 seeds, how greedy loses, what the
  * solution does with obstacles, and the obstacle audit (src/core/audit.ts).
  *
- *   npm run levels                 # every level
- *   npm run levels -- basics-05    # some levels (ids or regexes)
- *   npm run levels -- --board      # also print the solution, move by move
- *   npm run levels -- --md         # a markdown table instead (for pull requests)
+ *   pnpm levels            # every level
+ *   pnpm levels basics-05  # some levels (ids or regexes)
+ *   pnpm levels --board    # also print the solution, move by move
+ *   pnpm levels --md       # a markdown table instead (for pull requests)
  */
 import { auditLevel } from '../src/core/audit';
 import { compile, formatStack, initialState, place, status } from '../src/core/engine';
