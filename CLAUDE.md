@@ -4,8 +4,9 @@
 - What it is, who uses it: an original hex-stacking **puzzle** game for Android, iOS and the web, by the owner, played
   on real phones. Place stacks of coloured hexagon tiles on a hex board; matching top colours flow together; runs of
   10 burst. Unlike most of the genre it is not endless: every level has a fixed queue, so it is deterministic, a
-  solver can solve it, and it has a par. 74 levels in 3 sets (`src/core/sets.ts`): Basics 1–24 (`basics-01` …
-  `basics-05` hand-made, the rest generated), Cracked Stone 25–49 (`crack-01` …) and Deep Freeze 50–74 (`ice-01` …).
+  solver can solve it, and it has a par. 174 levels in 7 sets (`src/core/sets.ts`): Basics 1–24 (`basics-01` …
+  `basics-05` hand-made, the rest generated), Cracked Stone 25–49 (`crack-`), Deep Freeze 50–74 (`ice-`), Fence
+  Lines 75–99 (`fence-`), Colour Pads 100–124 (`pad-`), Padlocks 125–149 (`lock-`) and Portals 150–174 (`portal-`).
 - Use genre mechanics only: our own name, art and levels. Never copy the look, names or levels of an existing game.
 - Display name: `GAME_NAME` in `src/name.ts` (the working title; index.html and the manifest take it from there).
 - Source of truth: the lab's Forgejo, `https://git.lab.dgebhardt.com/daniel/hexaggerate` (private).
@@ -64,30 +65,41 @@
 ## Game rules (pure TS in `src/core`, no Phaser)
 - **Board:** pointy-top hexes in axial coordinates (q, r), r growing downwards. A level's board is every cell within
   `radius` of the centre, minus `blocked` cells. Each cell is stone (plain or cracked), empty, or holds a stack
-  (frozen or not).
+  (frozen, locked or not). A cell may also be a colour pad or a portal end; an edge between two cells may be fenced.
 - **Stacks:** colour ids bottom to top, written as letters in level data (`OSGYBVP`: orange, sky blue, green,
   yellow, blue, vermillion, purple). The **top run** is the unbroken run of the top colour.
 - **Tray:** 3 slots, dealt in order from the level's fixed queue; the next 3 are dealt only when all 3 are used
   (fewer at the end). The next tray is shown as a small preview.
-- **Move:** place one tray stack on an empty cell (not stone, not cracked stone, nothing on it). Placed stacks
-  never move by hand.
+- **Move:** place one tray stack on an empty cell (not stone, not cracked stone, nothing on it). On a colour pad,
+  only a stack whose top colour is the pad's colour. Placed stacks never move by hand.
 - **Cracked stone** (set 2 on; level data `cracked: [q, r, cracks 1–3]`): a stone cell that holds no stack and never
   pours. Each burst on a neighbouring cell takes one crack off; at 0 it breaks and is an empty cell from then on.
 - **Frozen stacks** (set 3 on; `frozen: [q, r, stack, ice 1–3]`): a stack already on the board, under ice. While
   frozen it neither gives nor receives tiles (pours skip it) and never bursts; its cell is taken. Each burst on a
   neighbouring cell takes one layer of ice off; at 0 it thaws and is an ordinary stack.
+- **Fences** (set 4 on; `fences: [q1, r1, q2, r2]`, on the edge between two neighbouring cells): those two cells
+  are not neighbours. Nothing pours across a fence, and a burst doesn't reach across it (no cracks, ice or pins).
+  Compiled into the neighbour table (`nb[i][d] = -1`), so the rest of the rules never see them.
+- **Colour pads** (set 5 on; `pads: [q, r, colour]`): a cell that only takes a placed stack whose top colour is the
+  pad's. Pours onto and away from it are ordinary. It stays a pad whenever it is empty again.
+- **Padlocks** (set 6 on; `locked: [q, r, stack, key colour, pins 1–3]`): like a frozen stack (never gives,
+  receives or bursts), but a neighbouring burst takes a pin off only if it is a burst of the key colour; at 0 pins
+  it unlocks and joins in like a thawed stack. Stored as ice in State, with the key in `Compiled.key`.
+- **Portals** (set 7 on; `portals: [q1, r1, q2, r2]`, two cells that aren't neighbours): the two cells are
+  neighbours of each other as well, a seventh neighbour after the six directions, for pours and for bursts alike.
 - **Resolve** (`resolve()` in `engine.ts`, the one place the rules live): worklist = [placed cell]; take the first
-  cell X (skip if empty or frozen), c = its top colour; for each neighbour N in the fixed order E, SE, SW, W, NW, NE
-  that isn't frozen and whose top is c, pour N's whole top run onto X and append N to the worklist (unless already on
+  cell X (skip if empty, frozen or locked), c = its top colour; for each neighbour N in the fixed order E, SE, SW,
+  W, NW, NE, then its portal partner (fenced edges don't count), that isn't frozen or locked and whose top is c, pour N's whole top run onto X and append N to the worklist (unless already on
   it); then if X's top run is 10 or more, burst it (count the tiles per colour), then for each neighbour of X in the
-  same order take a crack off cracked stone / a layer of ice off a frozen stack, then append X again, then each stack
-  that just thawed (so it pulls its matching neighbours straight away); repeat. Termination: runs on the board
+  same order take a crack off cracked stone / a layer of ice off a frozen stack / a pin off a lock whose key is c,
+  then append X again, then each stack that just thawed or unlocked (so it pulls its matching neighbours straight
+  away); repeat. Termination: runs on the board
   (frozen ones too) + cracks + ice falls by exactly 1 with every event (pour, burst, crack, thaw), so resolve always
   ends (property-tested). The engine returns the new state plus pour/burst/crack/thaw events; the scene only animates
   events (a burst's cracks and thaws play together with it).
 - **Goals:** clear N tiles in total and/or N of given colours (only burst tiles count). **Win** as soon as the goal
-  is met after a resolve (win beats lose). **Lose** when the tray has stacks but no empty cell is left, or when the
-  queue and tray are used up first.
+  is met after a resolve (win beats lose). **Lose** when the tray has stacks but none of them can be placed (no
+  empty cell, or only colour pads they don't fit), or when the queue and tray are used up first.
 - **Par and stars:** par = fewest placements to win, proved by the solver. 3 stars at or under par, 2 within par +
   20% (at least +2), otherwise 1; using undo costs 1 star (minimum 1). Undo takes back one placement with its whole
   cascade; restart clears the undo penalty.
@@ -100,16 +112,20 @@
 - `src/core/engine.ts`: compile, tray dealing, `resolve`, `place`, `status`, `legalMoves`, stored solutions.
 - `src/core/solver.ts`: exact IDA* with an admissible tile-supply bound (per k more placements, the best choice of
   stacks allowed by the arrival order; colours under 10 tiles can't clear; a frozen stack's tiles count only once
-  the tiles that could already burst make as many bursts as it has ice), a Zobrist transposition table (stacks,
+  the tiles that could already burst make as many bursts as it has ice, a locked one's only once its key colour
+  could burst as many times as it has pins: a fixpoint over the stacks), a Zobrist transposition table (stacks,
   cracks, ice, tray, queue, cleared), symmetric tray slots tried once, last-ply pruning, move ordering, and a node
   budget. Cross-checked against brute force on tiny boards, with and without obstacles.
   **Its limit:** the bound ignores where stacks go (and so where stone breaks or ice thaws), so it proves par
   quickly only when par is close to the bound (tight tile supply). Loose levels (lots of spare tiles, par far above
-  the bound) can exceed any budget; the generator keeps only levels it proves within 250k nodes (about a second).
+  the bound) can exceed any budget; the generator keeps only levels it proves within 250k nodes (about a second;
+  600k for fence levels: fences take merges away, so par sits further above the bound). Fences, pads and portals
+  are fixed, so they don't enter the hash; pins share the ice array.
 - `src/core/players.ts`: random and greedy bots (greedy: most tiles cleared now, then most merged; it doesn't plan
   for obstacles). `src/core/session.ts`: undo and stars. `src/core/audit.ts`: neutralise each obstacle (a cracked
-  wall, i.e. neighbouring cracked stones, becomes plain stone; a frozen stack loses its ice) and compare par and bot
-  wins: every obstacle must change par, greedy wins by 10+ or random wins by 8+ out of 200.
+  wall, i.e. neighbouring cracked stones, becomes plain stone; a frozen or locked stack loses its ice or lock; a
+  fence line, i.e. fences joined end to end, a pad or a portal is removed) and compare par and bot wins: every
+  obstacle must change par, greedy wins by 10+ or random wins by 8+ out of 200.
 - `src/core/sets.ts`: the sets (name, blurb, size), ids → display numbers. `src/core/levelhash.ts`: level fingerprint.
 - `src/levels/index.ts`: the hand-made levels (with their stored solutions) and the assembled `LEVELS` in play
   order; `levels.json`: the generated levels (name, tip, data, par, solution); `levels.lock.json`: frozen hashes.
@@ -123,7 +139,9 @@
   `src/game/feel.ts` holds every animation timing as a named constant.
 - `src/game/draw.ts`: hexagonal prism tiles (lighter top face, colour symbol on the top tile), stacks (compressed
   with a count above 12 tiles), sockets, stone pillars, cracked stone (one crack line per crack left), the ice
-  shell (translucent prism, one outline per layer, a count badge drawn by the scene), icons. `palette.ts`:
+  shell (translucent prism, one outline per layer, a count badge drawn by the scene), fences (rails and posts on
+  the shared edge), colour pads (tinted socket with the colour's symbol), padlocks (chains and a lock in the key
+  colour with its symbol, a pin count badge), portals (a swirl; the scene adds the pair's number), icons. `palette.ts`:
   Okabe–Ito-based colours, each with a symbol.
 - `src/game/debug.ts`: on-device diagnostics panel (DOM): loop, tweens, drag, tray, errors. `?debug` or 5 quick taps
   in the top-left corner; tap the panel to close; never persisted.

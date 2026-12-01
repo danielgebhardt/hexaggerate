@@ -10,13 +10,17 @@ export interface SetDef {
   blurb: string;
   size: number;
   /** The obstacle this set introduces (its first level teaches it). */
-  introduces?: 'cracked' | 'frozen';
+  introduces?: 'cracked' | 'frozen' | 'fences' | 'pads' | 'locked' | 'portals';
 }
 
 export const SETS: SetDef[] = [
   { key: 'basics', name: 'Basics', blurb: 'Stack, pour, burst', size: 24 },
   { key: 'crack', name: 'Cracked Stone', blurb: 'Bursts break stone', size: 25, introduces: 'cracked' },
   { key: 'ice', name: 'Deep Freeze', blurb: 'Bursts thaw ice', size: 25, introduces: 'frozen' },
+  { key: 'fence', name: 'Fence Lines', blurb: 'Nothing crosses a fence', size: 25, introduces: 'fences' },
+  { key: 'pad', name: 'Colour Pads', blurb: 'Pads take one colour', size: 25, introduces: 'pads' },
+  { key: 'lock', name: 'Padlocks', blurb: 'Only the key colour opens', size: 25, introduces: 'locked' },
+  { key: 'portal', name: 'Portals', blurb: 'Far cells side by side', size: 25, introduces: 'portals' },
 ];
 
 export const TOTAL_LEVELS = SETS.reduce((a, s) => a + s.size, 0);

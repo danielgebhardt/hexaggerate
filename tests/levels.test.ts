@@ -4,7 +4,7 @@ import { compile, initialState, place, status, storedMoves } from '../src/core/e
 import { levelHash } from '../src/core/levelhash';
 import { ALL_IDS, SETS, TOTAL_LEVELS, parseId } from '../src/core/sets';
 import { solve } from '../src/core/solver';
-import { BURST } from '../src/core/types';
+import { BURST, type LevelDef } from '../src/core/types';
 import { LEVELS, levelById } from '../src/levels';
 
 const lock: Record<string, string> = JSON.parse(readFileSync(new URL('../src/levels/levels.lock.json', import.meta.url), 'utf8'));
@@ -20,21 +20,35 @@ const SHIPPED: Record<string, { hash: string; par: number }> = {
 
 const colorsOf = (id: string) => {
   const l = levelById(id)!;
-  return new Set([...l.queue.join(''), ...(l.start ?? []).map((s) => s[2]).join(''), ...(l.frozen ?? []).map((s) => s[2]).join('')]);
+  return new Set([
+    ...l.queue.join(''),
+    ...(l.start ?? []).map((s) => s[2]).join(''),
+    ...(l.frozen ?? []).map((s) => s[2]).join(''),
+    ...(l.locked ?? []).map((s) => s[2]).join(''),
+  ]);
 };
 
 describe('levels', () => {
-  it('the set table: 74 levels in 3 sets, ids → display numbers', () => {
+  it('the set table: 174 levels in 7 sets, ids → display numbers (append-only)', () => {
     expect(SETS.map((s) => [s.key, s.size])).toEqual([
       ['basics', 24],
       ['crack', 25],
       ['ice', 25],
+      ['fence', 25],
+      ['pad', 25],
+      ['lock', 25],
+      ['portal', 25],
     ]);
-    expect(TOTAL_LEVELS).toBe(74);
+    expect(TOTAL_LEVELS).toBe(174);
     expect(ALL_IDS[0]).toBe('basics-01');
     expect(ALL_IDS[24]).toBe('crack-01');
     expect(ALL_IDS[49]).toBe('ice-01');
     expect(ALL_IDS[73]).toBe('ice-25');
+    expect(ALL_IDS[74]).toBe('fence-01');
+    expect(ALL_IDS[99]).toBe('pad-01');
+    expect(ALL_IDS[124]).toBe('lock-01');
+    expect(ALL_IDS[149]).toBe('portal-01');
+    expect(ALL_IDS[173]).toBe('portal-25');
     expect(parseId('crack-07')).toEqual({ set: 2, pos: 7 });
     expect(parseId('basics-25')).toBeNull();
   });
@@ -78,10 +92,15 @@ describe('levels', () => {
       if (set === 1) expect(cracked + frozen, l.id).toBe(0);
       if (set === 2) expect(frozen, l.id).toBe(0);
     }
-    expect(levelById('crack-01')!.cracked?.length).toBeGreaterThan(0);
-    expect(levelById('ice-01')!.frozen?.length).toBeGreaterThan(0);
-    // the first level of a set teaches only its own obstacle
-    expect(levelById('ice-01')!.cracked ?? []).toEqual([]);
+    // every level of a set has the set's obstacle; the first level of a set has only that one
+    const own: Record<number, keyof LevelDef> = { 2: 'cracked', 3: 'frozen', 4: 'fences', 5: 'pads', 6: 'locked', 7: 'portals' };
+    const all = Object.values(own);
+    for (const l of LEVELS) {
+      const p = parseId(l.id)!;
+      if (p.set < 2) continue;
+      expect((l[own[p.set]] as unknown[] | undefined)?.length, `${l.id} has its set's obstacle`).toBeGreaterThan(0);
+      if (p.pos === 1) for (const k of all) if (k !== own[p.set]) expect((l[k] as unknown[] | undefined) ?? [], `${l.id} teaches one thing`).toEqual([]);
+    }
   });
 
   it('no two levels share a board and a queue', () => {

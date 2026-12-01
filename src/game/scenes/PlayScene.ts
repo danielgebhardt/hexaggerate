@@ -4,14 +4,34 @@
  * events the engine returns, in order. Input is locked while events play.
  */
 import Phaser from 'phaser';
-import { cellKey, formatStack, hasEmptyCell, isOpen, nextTray, remaining } from '../../core/engine';
-import { fromPixel, toPixel } from '../../core/hex';
+import { cellKey, fitsPad, formatStack, hasEmptyCell, isOpen, nextTray, remaining } from '../../core/engine';
+import { DIRS, fromPixel, hexCorners, toPixel } from '../../core/hex';
 import { Session } from '../../core/session';
 import { SETS, parseId, levelNumber } from '../../core/sets';
 import type { CrackEvent, GameEvent, LevelDef, Move, ThawEvent } from '../../core/types';
 import { LEVELS, levelById } from '../../levels';
 import { sfx, unlockAudio } from '../audio';
-import { MAX_DRAWN, TILT, drawCell, drawChip, drawCrackedStone, drawIce, drawStack, drawStar, drawStone, drawTile, hexPoints, iceBadge, stackStep } from '../draw';
+import {
+  EDGE_CORNERS,
+  MAX_DRAWN,
+  TILT,
+  drawCell,
+  drawChip,
+  drawCrackedStone,
+  drawFence,
+  drawIce,
+  drawLock,
+  drawPad,
+  drawPortal,
+  drawStack,
+  drawStar,
+  drawStone,
+  drawTile,
+  hexPoints,
+  iceBadge,
+  lockBadge,
+  stackStep,
+} from '../draw';
 import { FEEL } from '../feel';
 import { TILE_COLORS, UI, hex } from '../palette';
 import { haptic } from '../platform';
@@ -47,6 +67,9 @@ export class PlayScene extends Phaser.Scene {
   private shownCracks: number[] = [];
   private shownIce: number[] = [];
   private iceTexts: (Phaser.GameObjects.Text | null)[] = [];
+  /** Pads and portal swirls (static, over the highlight). */
+  marks!: Phaser.GameObjects.Graphics;
+  private portalBadges: { cell: number; g: Phaser.GameObjects.Graphics }[] = [];
   private views: Phaser.GameObjects.Graphics[] = [];
   private counts: (Phaser.GameObjects.Text | null)[] = [];
   private hot!: Phaser.GameObjects.Graphics;
@@ -202,9 +225,18 @@ export class PlayScene extends Phaser.Scene {
       if (!c.blocked[i]) drawCell(base, p.x, p.y, this.size);
     }
     this.hot = this.add.graphics().setDepth(2);
+    // colour pads and portals sit on the sockets, over the highlight
+    const marks = this.add.graphics().setDepth(3);
+    this.marks = marks;
+    for (const i of order) {
+      const p = this.cellXY(i);
+      if (c.pad[i] >= 0) drawPad(marks, p.x, p.y, this.size, c.pad[i]);
+      if (c.portal[i] >= 0) drawPortal(marks, p.x, p.y, this.size);
+    }
     this.views = [];
     this.counts = [];
     this.iceTexts = [];
+    this.portalBadges = [];
     for (let i = 0; i < c.cells.length; i++) {
       const p = this.cellXY(i);
       // lower rows draw over higher ones (their stacks stand in front)
@@ -214,6 +246,34 @@ export class PlayScene extends Phaser.Scene {
       this.counts.push(null);
       this.iceTexts.push(null);
     }
+    // fences: rails along shared edges, ordered with the stacks by their lower end
+    for (const [i, j] of c.fences) {
+      const d = DIRS.findIndex((dd) => c.cells[i].q + dd.q === c.cells[j].q && c.cells[i].r + dd.r === c.cells[j].r);
+      const p = this.cellXY(i);
+      const corners = hexCorners(0, 0, this.size).map((q) => ({ x: p.x + q.x, y: p.y + q.y * TILT }));
+      const [a, b] = EDGE_CORNERS[d].map((k) => corners[k]);
+      const fg = this.add.graphics().setDepth(10 + Math.max(a.y, b.y) / 10000 + 0.00005);
+      drawFence(fg, a.x, a.y, b.x, b.y, this.size * 0.32);
+    }
+    // portal numbers, on a badge at the front of each end (stays visible over a stack)
+    let pair = 0;
+    const seen = new Set<number>();
+    c.portal.forEach((j, i) => {
+      if (j < 0 || seen.has(i)) return;
+      pair++;
+      for (const k of [i, j]) {
+        seen.add(k);
+        const p = this.cellXY(k);
+        const bx = p.x;
+        const by = p.y + this.size * 0.62 * TILT;
+        const r = this.size * 0.2;
+        const bg = this.add.graphics().setDepth(this.views[k].depth + 0.004);
+        bg.fillStyle(UI.portalDark, 1).fillCircle(bx, by, r + this.L.u * 1.5);
+        bg.fillStyle(UI.portalLight, 1).fillCircle(bx, by, r);
+        text(this, bx, by, String(pair), r * 1.4, UI.portalDark).setDepth(this.views[k].depth + 0.005);
+        this.portalBadges.push({ cell: k, g: bg });
+      }
+    });
   }
 
   private buildTray() {
@@ -264,7 +324,18 @@ export class PlayScene extends Phaser.Scene {
     }
     const st = this.display[i];
     if (st.length) drawStack(g, st, p.x, p.y, this.tileR);
-    if (st.length && this.shownIce[i]) {
+    const key = this.session.c.key[i];
+    if (st.length && this.shownIce[i] && key >= 0) {
+      drawLock(g, p.x, p.y, this.tileR, st.length, key);
+      // the pin count, on a steel badge
+      const b = lockBadge(st.length, this.tileR);
+      const br = this.tileR * 0.24;
+      g.fillStyle(UI.chainDark, 1);
+      g.fillCircle(p.x + b.x, p.y + b.y, br + this.L.u * 1.5);
+      g.fillStyle(UI.chain, 1);
+      g.fillCircle(p.x + b.x, p.y + b.y, br);
+      this.iceTexts[i] = text(this, p.x + b.x, p.y + b.y, String(this.shownIce[i]), br * 1.35, UI.chainDark).setDepth(g.depth + 0.002);
+    } else if (st.length && this.shownIce[i]) {
       drawIce(g, p.x, p.y, this.tileR, st.length, this.shownIce[i]);
       // the count, on a frosty badge
       const b = iceBadge(st.length, this.tileR);
@@ -318,9 +389,10 @@ export class PlayScene extends Phaser.Scene {
       const p = this.cellXY(target);
       drawCell(this.hot, p.x, p.y, this.size, 1);
     } else if (this.selected >= 0) {
-      // tap mode: show every cell the selected stack can go to
+      // tap mode: show every cell the selected stack can go to (pads only take their colour)
+      const st = c.queue[s.tray[this.selected]];
       for (let i = 0; i < c.cells.length; i++) {
-        if (!isOpen(c, s, i)) continue;
+        if (!isOpen(c, s, i) || !fitsPad(c, st, i)) continue;
         const p = this.cellXY(i);
         drawCell(this.hot, p.x, p.y, this.size, 0.45);
       }
@@ -363,8 +435,10 @@ export class PlayScene extends Phaser.Scene {
     return -1;
   }
 
-  private canDrop(cell: number) {
-    return cell >= 0 && isOpen(this.session.c, this.session.state, cell);
+  /** Can tray slot `slot`'s stack go on `cell`? (Open, and the pad there, if any, fits.) */
+  private canDrop(cell: number, slot: number) {
+    const { c, state } = this.session;
+    return cell >= 0 && state.tray[slot] >= 0 && isOpen(c, state, cell) && fitsPad(c, c.queue[state.tray[slot]], cell);
   }
 
   private onDown(p: Phaser.Input.Pointer) {
@@ -378,10 +452,15 @@ export class PlayScene extends Phaser.Scene {
     // tap mode: a selected stack, then a cell
     if (this.selected >= 0) {
       const cell = this.cellAt(p.x, p.y);
-      if (this.canDrop(cell)) {
+      if (this.canDrop(cell, this.selected)) {
         const slot = this.selected;
         this.selected = -1;
         void this.placeAt({ slot, cell }, null);
+      } else if (cell >= 0 && isOpen(this.session.c, this.session.state, cell)) {
+        // an open colour pad of another colour: say no, keep the selection
+        sfx.bump();
+        haptic.warn();
+        this.flashCell(cell, UI.bad);
       } else {
         this.selected = -1;
         this.drawTray();
@@ -410,7 +489,7 @@ export class PlayScene extends Phaser.Scene {
     const gy = p.y - this.tileR * FEEL.DRAG_LIFT;
     this.ghost!.setPosition(gx, gy);
     const cell = this.cellAt(gx, gy);
-    const target = this.canDrop(cell) ? cell : -1;
+    const target = this.canDrop(cell, d.slot) ? cell : -1;
     if (target !== d.target) {
       d.target = target;
       if (target >= 0) haptic.tick();
@@ -530,7 +609,23 @@ export class PlayScene extends Phaser.Scene {
     }
   }
 
+  /** A ring flashing on a cell (portal ends, a refused pad). */
+  private flashCell(i: number, color: number) {
+    const p = this.cellXY(i);
+    const ring = this.add.graphics().setDepth(944);
+    ring.lineStyle(4 * this.L.u, color, 1);
+    ring.strokePoints(hexPoints(0, 0, this.size * 0.85), true);
+    ring.setPosition(p.x, p.y);
+    this.tweens.add({ targets: ring, scaleX: 1.25, scaleY: 1.25, alpha: 0, duration: FEEL.PORTAL_FLASH_MS, ease: 'Cubic.easeOut', onComplete: () => ring.destroy() });
+  }
+
   private async playEvent(e: GameEvent, gen: number) {
+    if (e.type === 'pour' && this.session.c.portal[e.to] === e.from) {
+      // through a portal: both ends flash
+      sfx.portal();
+      this.flashCell(e.from, UI.portalLight);
+      this.flashCell(e.to, UI.portalLight);
+    }
     if (e.type === 'pour') {
       const from = this.display[e.from];
       const to = this.display[e.to];
@@ -628,6 +723,10 @@ export class PlayScene extends Phaser.Scene {
       ghost.destroy();
       return;
     }
+    if (this.session.c.key[i] >= 0) {
+      await this.playLockHit(e);
+      return;
+    }
     // ice
     const n = this.display[i].length;
     const b = iceBadge(n, this.tileR);
@@ -651,6 +750,34 @@ export class PlayScene extends Phaser.Scene {
       await this.tween({ targets: shell, scaleX: 1.3, scaleY: 1.3, alpha: 0, duration: FEEL.THAW_MS, ease: 'Cubic.easeOut' });
     }
     shell.destroy();
+  }
+
+  /** A pin out of a lock (it jolts), or the lock springing open (it pops off, links fly). */
+  private async playLockHit(e: ThawEvent) {
+    const i = e.cell;
+    const p = this.cellXY(i);
+    const n = this.display[i].length;
+    const u = this.L.u;
+    const key = this.session.c.key[i];
+    const old = this.add.graphics().setDepth(this.views[i].depth + 0.003);
+    drawLock(old, 0, 0, this.tileR, n, key);
+    old.setPosition(p.x, p.y);
+    this.shownIce[i] = e.left;
+    this.drawCellStack(i);
+    const b = lockBadge(n, this.tileR);
+    if (e.left > 0) {
+      sfx.pin(e.left);
+      haptic.light();
+      await this.tween({ targets: old, x: { from: p.x - 3 * u, to: p.x + 3 * u }, alpha: 0, duration: FEEL.PIN_MS, ease: 'Sine.easeInOut' });
+    } else {
+      sfx.unlock();
+      haptic.medium();
+      this.chips(p.x, p.y + b.y, [UI.chain, UI.chainDark, TILE_COLORS[key].light], FEEL.UNLOCK_LINKS, this.tileR * 1.6, FEEL.UNLOCK_MS * 1.4);
+      const label = text(this, p.x, p.y + b.y - this.tileR, 'open!', 16 * u, TILE_COLORS[key].light).setDepth(960);
+      this.tweens.add({ targets: label, y: label.y - 30 * u, alpha: 0, duration: FEEL.UNLOCK_MS * 2, ease: 'Cubic.easeOut', onComplete: () => label.destroy() });
+      await this.tween({ targets: old, y: p.y - this.tileR * 0.8, alpha: 0, duration: FEEL.UNLOCK_MS, ease: 'Back.easeIn' });
+    }
+    old.destroy();
   }
 
   /** Small hexagonal chips flying out from (x, y) and falling (stone rubble, ice shards). */
@@ -753,31 +880,7 @@ export class PlayScene extends Phaser.Scene {
     p.add(text(this, 0, -h / 2 + 78 * u, this.goalLine(), 17 * u));
     p.add(text(this, 0, -h / 2 + 104 * u, `in ${this.level.par} placements for 3 stars`, 13 * u, UI.textDim, { bold: false }));
     p.add(text(this, 0, -h / 2 + 128 * u, this.level.tip, 14 * u, UI.text, { bold: false, wrap: w - 40 * u, origin: [0.5, 0] }));
-    if (teaches) {
-      const g = this.add.graphics();
-      const r = 24 * u;
-      const y = h / 2 - 140 * u;
-      const xs = [-w * 0.3, 0, w * 0.3];
-      for (const [k, x] of xs.entries()) {
-        drawCell(g, x, y, r * 1.1);
-        if (teaches === 'cracked') {
-          if (k < 2) drawCrackedStone(g, x, y, r * 1.08, 2 - k);
-        } else {
-          const st = [0, 0, 1];
-          drawStack(g, st, x, y, r);
-          if (k < 2) drawIce(g, x, y, r, st.length, 2 - k);
-        }
-        if (k < 2) {
-          // "burst beside it" arrow between the steps
-          const ax = x + w * 0.15;
-          g.fillStyle(UI.accent, 1);
-          g.fillTriangle(ax + 7 * u, y - r * 0.3, ax - 5 * u, y - r * 0.3 - 7 * u, ax - 5 * u, y - r * 0.3 + 7 * u);
-        }
-      }
-      p.add(g);
-      const caption = teaches === 'cracked' ? 'each burst beside it: one crack less' : 'each burst beside it: one layer less';
-      p.add(text(this, 0, y + 40 * u, caption, 12 * u, UI.textDim, { bold: false }));
-    }
+    if (teaches) p.add(this.teachPicture(teaches, w, h / 2 - 140 * u));
     const play = button(this, 0, h / 2 - 42 * u, 150 * u, 52 * u, { icon: 'play', label: 'Play', fill: 0x2f9e6b, fillLight: 0x46c48a }, () =>
       this.closeOverlay(),
     );
@@ -785,6 +888,94 @@ export class PlayScene extends Phaser.Scene {
     this.panelButtons = { play };
     this.overlay = 'intro';
     this.overlayC = m;
+  }
+
+  /** The tip card's picture of a set's new obstacle, centred on y (a container for the panel). */
+  private teachPicture(kind: NonNullable<(typeof SETS)[number]['introduces']>, w: number, y: number): Phaser.GameObjects.Container {
+    const u = this.L.u;
+    const box = this.add.container(0, 0);
+    const g = this.add.graphics();
+    box.add(g);
+    const r = 24 * u;
+    const xs = [-w * 0.3, 0, w * 0.3];
+    const arrow = (x: number) => {
+      g.fillStyle(UI.accent, 1);
+      g.fillTriangle(x + 7 * u, y - r * 0.3, x - 5 * u, y - r * 0.3 - 7 * u, x - 5 * u, y - r * 0.3 + 7 * u);
+    };
+    const label = (x: number, yy: number, str: string, color: number) => {
+      const t = text(this, x, yy, str, 13 * u, color);
+      box.add(t);
+      return t;
+    };
+    let caption = '';
+    if (kind === 'cracked' || kind === 'frozen' || kind === 'locked') {
+      // three steps: 2 → 1 → open
+      for (const [k, x] of xs.entries()) {
+        drawCell(g, x, y, r * 1.1);
+        if (kind === 'cracked') {
+          if (k < 2) drawCrackedStone(g, x, y, r * 1.08, 2 - k);
+        } else {
+          const st = [1, 1, 0];
+          drawStack(g, st, x, y, r);
+          if (k < 2 && kind === 'frozen') drawIce(g, x, y, r, st.length, 2 - k);
+          if (k < 2 && kind === 'locked') {
+            drawLock(g, x, y, r, st.length, 0);
+            label(x + r * 1.15, y - r * 0.2, String(2 - k), UI.text);
+          }
+        }
+        if (k < 2) arrow(x + w * 0.15);
+      }
+      caption =
+        kind === 'cracked'
+          ? 'each burst beside it: one crack less'
+          : kind === 'frozen'
+            ? 'each burst beside it: one layer less'
+            : 'each burst of the key colour beside it: one pin less';
+    } else if (kind === 'fences') {
+      // two neighbours with the same top colour, a fence between: no pour
+      const s = r * 1.15;
+      const dx = (s * Math.sqrt(3)) / 2;
+      for (const x of [-dx, dx]) drawCell(g, x, y, s);
+      drawStack(g, [1, 0, 0], -dx, y, r);
+      drawFence(g, 0, y - s * 0.5 * TILT, 0, y + s * 0.5 * TILT, s * 0.32);
+      drawStack(g, [0, 0], dx, y, r);
+      label(dx + w * 0.24, y - r * 0.4, '✗', UI.bad);
+      caption = 'a fence between them: nothing pours across';
+    } else if (kind === 'pads') {
+      // an orange pad; an orange-topped stack fits, a sky-blue one doesn't
+      for (const x of xs) drawPad(g, x, y, r * 1.1, 0);
+      drawStack(g, [1, 0], xs[1], y, r);
+      drawStack(g, [0, 1], xs[2], y, r);
+      label(xs[1] + r * 1.25, y - r * 0.3, '✓', UI.good).setFontSize(Math.round(20 * u));
+      label(xs[2] + r * 1.25, y - r * 0.3, '✗', UI.bad).setFontSize(Math.round(20 * u));
+      caption = 'a pad takes only a stack of its top colour';
+    } else {
+      // two portal ends far apart, both "1": they are neighbours
+      for (const x of [xs[0], xs[2]]) drawPortal(g, x, y, r * 1.1);
+      drawStack(g, [1, 0, 0], xs[0], y, r);
+      drawStack(g, [0], xs[2], y, r);
+      // the link: a low arc between the two stacks, and the numbered badges in front
+      g.lineStyle(3 * u, UI.portalLight, 0.9);
+      g.beginPath();
+      for (let k = 0; k <= 20; k++) {
+        const t = k / 20;
+        const px = xs[0] + r * 1.1 + (xs[2] - xs[0] - r * 2.2) * t;
+        const py = y - r * 0.4 - Math.sin(Math.PI * t) * r * 1.2;
+        if (k) g.lineTo(px, py);
+        else g.moveTo(px, py);
+      }
+      g.strokePath();
+      const badges = this.add.graphics();
+      box.add(badges);
+      for (const x of [xs[0], xs[2]]) {
+        badges.fillStyle(UI.portalDark, 1).fillCircle(x, y + r * 0.62, r * 0.36);
+        badges.fillStyle(UI.portalLight, 1).fillCircle(x, y + r * 0.62, r * 0.3);
+        label(x, y + r * 0.62, '1', UI.portalDark);
+      }
+      caption = 'the same number: they are neighbours';
+    }
+    label(0, y + 40 * u, caption, UI.textDim).setFontStyle('normal').setFontSize(Math.round(12 * u));
+    return box;
   }
 
   closeOverlay() {
@@ -834,10 +1025,12 @@ export class PlayScene extends Phaser.Scene {
         );
       else this.panelButtons.next = button(this, bw + 10 * u, by, bw, 52 * u, { icon: 'home' }, () => this.scene.start('menu'));
     } else {
-      const full = !hasEmptyCell(this.session.c, this.session.state) && this.session.state.tray.some((t) => t >= 0);
+      const stuck = this.session.state.tray.some((t) => t >= 0);
+      const full = stuck && !hasEmptyCell(this.session.c, this.session.state);
       sfx.lose();
       haptic.warn();
-      p.add(text(this, 0, -h / 2 + 40 * u, full ? 'No room left!' : 'Out of stacks!', 26 * u, UI.bad));
+      // stuck with empty cells left: they are all colour pads that the tray doesn't fit
+      p.add(text(this, 0, -h / 2 + 40 * u, !stuck ? 'Out of stacks!' : full ? 'No room left!' : 'Nowhere it fits!', 26 * u, UI.bad));
       const rem = remaining(this.session.c, this.session.state.cleared);
       const short = rem.total || rem.colors.reduce((a, b) => a + b, 0);
       p.add(text(this, 0, -h / 2 + 92 * u, `${short} more tile${short === 1 ? '' : 's'} to clear`, 16 * u));

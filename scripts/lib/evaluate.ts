@@ -2,7 +2,7 @@
  * Evaluates a candidate level: bots, exact par, obstacle audit, and what the solution does.
  * Cheapest checks first, so a candidate that misses its slot's targets costs little.
  */
-import { type AuditEntry, auditLevel } from '../../src/core/audit';
+import { type AuditEntry, auditLevel, listObstacles } from '../../src/core/audit';
 import { compile, initialState, place, toStored } from '../../src/core/engine';
 import { playOnce, winCount } from '../../src/core/players';
 import { mulberry32 } from '../../src/core/rng';
@@ -22,7 +22,7 @@ export const TIERS: { greedy: Range; random: Range }[] = [
   { greedy: [175, 200], random: [10, 100] },
   { greedy: [140, 196], random: [4, 50] },
   { greedy: [95, 165], random: [1, 30] },
-  { greedy: [55, 125], random: [1, 20] },
+  { greedy: [55, 125], random: [0, 20] },
   { greedy: [20, 80], random: [0, 15] },
 ];
 
@@ -52,7 +52,11 @@ export interface Eval {
   broke?: number;
   thawed?: number;
   hits?: number;
-  /** The placement (1-based) whose cascade first breaks a stone or thaws a stack. */
+  /** In the solution: locked stacks opened, placements on colour pads, pours through portals. */
+  unlocked?: number;
+  padUse?: number;
+  portalPours?: number;
+  /** The first placement (1-based) that uses an obstacle: breaks, thaws, unlocks, lands on a pad, pours through a portal. */
   firstFree?: number;
   /** Open cells at the start, queue stacks. */
   open?: number;
@@ -73,6 +77,7 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
   // tips promise the thickest stone and ice of the spec's range: it must be there
   if (spec.cracked && !(level.cracked ?? []).some(([, , n]) => n === spec.cracked!.cracks[1])) return { ...e, reject: 'no stone with the most cracks' };
   if (spec.frozen && !(level.frozen ?? []).some(([, , , n]) => n === spec.frozen!.ice[1])) return { ...e, reject: 'no stack with the most ice' };
+  if (spec.locked && !(level.locked ?? []).some(([, , , , n]) => n === spec.locked!.pins[1])) return { ...e, reject: 'no lock with the most pins' };
   const s0 = initialState(c);
   e.open = c.cells.filter((_, i) => !c.blocked[i] && !s0.cracks[i] && !s0.stacks[i].length).length;
   e.stacks = level.queue.length;
@@ -95,18 +100,29 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
   e.solution = toStored(c, r.moves);
   // what the solution does
   let s = s0;
-  e.longest = e.broke = e.thawed = e.hits = 0;
+  e.longest = e.broke = e.thawed = e.hits = e.unlocked = e.padUse = e.portalPours = 0;
   for (const [k, m] of r.moves.entries()) {
     const res = place(c, s, m);
     e.longest = Math.max(e.longest, res.events.length);
-    for (const ev of res.events)
+    if (c.pad[m.cell] >= 0) {
+      e.padUse++;
+      e.firstFree ??= k + 1;
+    }
+    for (const ev of res.events) {
+      if (ev.type === 'pour' && c.portal[ev.to] === ev.from) {
+        e.portalPours++;
+        e.firstFree ??= k + 1;
+      }
       if (ev.type === 'crack' || ev.type === 'thaw') {
         e.hits++;
         if (!ev.left) {
-          ev.type === 'crack' ? e.broke++ : e.thawed++;
+          if (ev.type === 'crack') e.broke++;
+          else if (c.key[ev.cell] >= 0) e.unlocked++;
+          else e.thawed++;
           e.firstFree ??= k + 1;
         }
       }
+    }
     s = res.state;
   }
   // how greedy loses
@@ -122,7 +138,7 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
   if (!opts.full && !within(e.par, spec.par)) return { ...e, reject: `par ${e.par}` };
   const unused = unusedObstacle(spec, e);
   if (!opts.full && unused) return { ...e, reject: unused };
-  if (c.obstacles) {
+  if (listObstacles(level).length) {
     e.audit = auditLevel({ ...level, par: e.par }, { par: e.par, random: e.random, greedy: e.greedy }, opts.maxNodes ?? 250_000, !opts.full);
     const bad = e.audit.find((a) => !a.matters);
     if (bad && !opts.full) return { ...e, reject: `${bad.obstacle} doesn't matter` };
@@ -132,13 +148,20 @@ export function evaluate(spec: Spec, level: LevelDef, opts: { maxNodes?: number;
 }
 
 /**
- * The solution must use the slot's obstacle: break at least one stone (cracked-stone levels),
- * thaw at least one stack (frozen-stack levels). (Otherwise, for a player who finds par, the obstacle is only stone.) Null if it does.
+ * The solution must use the slot's obstacle: break a stone (cracked-stone levels), thaw a
+ * stack (frozen), open a lock (locked), place a stack on a pad (pads), pour through a portal
+ * (portals). Otherwise, for a player who finds par, the obstacle is decoration. Fences have
+ * no such check: they only take things away (the audit covers them). Null if it's used.
  */
 export function unusedObstacle(spec: Spec, e: Eval): string | null {
-  // in levels that mix in cracked stone with ice, the ice is the theme: the wall must still matter (audit)
-  if (spec.cracked && !spec.frozen && !e.broke) return 'the solution breaks no stone';
-  if (spec.frozen && !e.thawed) return 'the solution thaws no stack';
+  // in later sets cracked stone is mixed in, and the set's own obstacle is the theme: the wall
+  // must still matter (audit), but the solution needn't break it
+  const later = spec.frozen || spec.fences || spec.pads || spec.locked || spec.portals;
+  if (spec.cracked && !later && !e.broke) return 'the solution breaks no stone';
+  if (spec.frozen && !spec.locked && !e.thawed) return 'the solution thaws no stack';
+  if (spec.locked && !e.unlocked) return 'the solution opens no lock';
+  if (spec.pads && !e.padUse) return 'the solution uses no pad';
+  if (spec.portals && !e.portalPours) return 'nothing pours through a portal';
   // a teaching level shows what happens next: the player keeps playing after the first one
   if (spec.teach && (e.firstFree === undefined || e.firstFree >= e.par!)) return 'the obstacle only opens on the winning placement';
   return null;

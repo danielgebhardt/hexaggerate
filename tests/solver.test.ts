@@ -10,7 +10,7 @@ import { mk } from './helpers';
  * A random tiny level (radius 1, 7 cells) that brute force can search completely. With
  * `obstacles`, some cells are cracked stone or frozen stacks instead.
  */
-function tiny(seed: number, obstacles = false): LevelDef {
+function tiny(seed: number, obstacles: boolean | 'new' = false): LevelDef {
   const rng = mulberry32(seed);
   const colors = rng() < 0.5 ? 'OS' : 'OSG';
   const stack = (max: number) => Array.from({ length: 1 + Math.floor(rng() * max) }, () => colors[Math.floor(rng() * colors.length)]).join('');
@@ -19,16 +19,38 @@ function tiny(seed: number, obstacles = false): LevelDef {
   const start: [number, number, string][] = [];
   const cracked: [number, number, number][] = [];
   const frozen: [number, number, string, number][] = [];
-  for (const a of cells) {
-    const x = rng();
-    if (x < 0.1) blocked.push([a.q, a.r]);
-    else if (x < 0.35) start.push([a.q, a.r, stack(5)]);
-    else if (obstacles && x < 0.5) cracked.push([a.q, a.r, 1 + Math.floor(rng() * 2)]);
-    else if (obstacles && x < 0.62) frozen.push([a.q, a.r, stack(5), 1 + Math.floor(rng() * 2)]);
-  }
+  const locked: [number, number, string, string, number][] = [];
+  const pads: [number, number, string][] = [];
+  const fences: [number, number, number, number][] = [];
+  const portals: [number, number, number, number][] = [];
+  const pick = () => colors[Math.floor(rng() * colors.length)];
+  if (obstacles === 'new') {
+    // the set-4..7 obstacles: locked stacks, colour pads, fences and a portal (and some ice)
+    for (const a of cells) {
+      const x = rng();
+      if (x < 0.08) blocked.push([a.q, a.r]);
+      else if (x < 0.3) start.push([a.q, a.r, stack(5)]);
+      else if (x < 0.45) locked.push([a.q, a.r, stack(5), pick(), 1]);
+      else if (x < 0.52) frozen.push([a.q, a.r, stack(5), 1]);
+      else if (x < 0.65) pads.push([a.q, a.r, pick()]);
+    }
+    for (const [q1, r1, q2, r2] of [[0, 0, 1, 0], [0, 0, 0, 1], [-1, 0, 0, 0], [0, -1, 1, -1]] as [number, number, number, number][])
+      if (rng() < 0.3) fences.push([q1, r1, q2, r2]);
+    const ends = cells.filter((a) => a.q || a.r);
+    const a = ends[Math.floor(rng() * ends.length)];
+    const stone = (q: number, r: number) => blocked.some((b) => b[0] === q && b[1] === r);
+    if (rng() < 0.6 && !stone(a.q, a.r) && !stone(-a.q + 0, -a.r + 0)) portals.push([a.q, a.r, -a.q + 0, -a.r + 0]);
+  } else
+    for (const a of cells) {
+      const x = rng();
+      if (x < 0.1) blocked.push([a.q, a.r]);
+      else if (x < 0.35) start.push([a.q, a.r, stack(5)]);
+      else if (obstacles && x < 0.5) cracked.push([a.q, a.r, 1 + Math.floor(rng() * 2)]);
+      else if (obstacles && x < 0.62) frozen.push([a.q, a.r, stack(5), 1 + Math.floor(rng() * 2)]);
+    }
   const queue = Array.from({ length: 4 + Math.floor(rng() * 3) }, () => stack(5));
   const goal = rng() < 0.6 ? { total: obstacles ? 10 + 10 * Math.floor(rng() * 2) : 10 } : { colors: { O: 10 } };
-  return { id: `tiny-${seed}`, name: 't', tip: '', radius: 1, blocked, start, cracked, frozen, queue, goal, par: 0 };
+  return { id: `tiny-${seed}`, name: 't', tip: '', radius: 1, blocked, start, cracked, frozen, locked, pads, fences, portals, queue, goal, par: 0 };
 }
 
 /** Events of each kind when the moves are replayed. */
@@ -111,6 +133,48 @@ describe('solver', () => {
     expect(unsolvable).toBeGreaterThan(20);
     // optimal solutions that break stones and thaw stacks on the way
     for (const [key, n] of Object.entries(used)) expect(n, key).toBeGreaterThan(5);
+  });
+
+  it('agrees with brute force on tiny boards with locked stacks, colour pads, fences and portals', () => {
+    let solvable = 0;
+    let unsolvable = 0;
+    const used = { crack: 0, thaw: 0, broke: 0, thawed: 0 };
+    let portalWins = 0;
+    let padLevels = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const level = tiny(seed + 20_000, 'new');
+      const c = compile(level);
+      const want = bruteForce(c);
+      const r = solve(c, initialState(c), { maxNodes: 1_000_000 });
+      expect(r.solvable, `seed ${seed}`).not.toBeNull();
+      // admissible from the start
+      if (want !== null) expect(lowerBound(c, initialState(c)), `seed ${seed}`).toBeLessThanOrEqual(want);
+      if (want === null) {
+        expect(r.solvable, `seed ${seed}`).toBe(false);
+        unsolvable++;
+        continue;
+      }
+      expect(r.solvable, `seed ${seed}`).toBe(true);
+      expect(r.moves.length, `seed ${seed}`).toBe(want);
+      // admissible all along an optimal path: h never exceeds the placements still to go
+      let s = initialState(c);
+      for (const [k, m] of r.moves.entries()) {
+        expect(lowerBound(c, s), `seed ${seed} step ${k}`).toBeLessThanOrEqual(want - k);
+        s = place(c, s, m).state;
+      }
+      expect(status(c, s)).toBe('won');
+      solvable++;
+      const k = eventKinds(c, r.moves);
+      for (const key of Object.keys(used) as (keyof typeof used)[]) if (k[key]) used[key]++;
+      if (level.portals!.length) portalWins++;
+      if (level.pads!.length) padLevels++;
+    }
+    expect(solvable).toBeGreaterThan(40);
+    expect(unsolvable).toBeGreaterThan(20);
+    // optimal solutions that unlock stacks on the way, on boards with portals and pads
+    expect(used.thawed, 'unlocked').toBeGreaterThan(5);
+    expect(portalWins).toBeGreaterThan(10);
+    expect(padLevels).toBeGreaterThan(10);
   });
 
   it('the lower bound never exceeds the true distance (admissible)', () => {

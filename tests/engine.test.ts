@@ -224,6 +224,94 @@ describe('resolve: frozen stacks', () => {
   });
 });
 
+// Same radius-1 board. Fences, colour pads, locked stacks and portals.
+describe('resolve: fences', () => {
+  it('nothing pours across a fence', () => {
+    const { c, s, at } = mk({ fences: [[0, 0, 1, 0]], start: [[1, 0, 'OO'], [-1, 0, 'O']], queue: ['OOO'] });
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([{ type: 'pour', from: at(-1, 0), to: at(0, 0), color: 0, count: 1 }]);
+    expect(formatStack(state.stacks[at(1, 0)])).toBe('OO');
+  });
+
+  it('a burst does not reach across a fence', () => {
+    const { c, s, at } = mk({ fences: [[0, 0, 0, 1]], cracked: [[0, 1, 1], [-1, 1, 1]], start: [[1, 0, 'OOOOO']], queue: ['OOOOO', 'S'] });
+    const { events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([
+      { type: 'pour', from: at(1, 0), to: at(0, 0), color: 0, count: 5 },
+      { type: 'burst', cell: at(0, 0), color: 0, count: 10 },
+      // SE (0,1) is behind the fence: only SW (-1,1) cracks
+      { type: 'crack', cell: at(-1, 1), by: at(0, 0), left: 0 },
+    ]);
+  });
+
+  it('a fence must be between neighbours', () => {
+    expect(() => mk({ fences: [[-1, 0, 1, 0]] })).toThrow(/neighbours/);
+  });
+});
+
+describe('colour pads', () => {
+  it('only a stack whose top colour matches the pad can go there', () => {
+    const { c, s, at } = mk({ pads: [[1, 0, 'S']], queue: ['O', 'OS', 'G'] });
+    const cells = (slot: number) => legalMoves(c, s).filter((m) => m.slot === slot).map((m) => m.cell);
+    expect(cells(0)).not.toContain(at(1, 0));
+    expect(cells(1)).toContain(at(1, 0));
+    expect(() => place(c, s, { slot: 0, cell: at(1, 0) })).toThrow(/pad/);
+    const { state } = place(c, s, { slot: 1, cell: at(1, 0) });
+    expect(formatStack(state.stacks[at(1, 0)])).toBe('OS');
+  });
+
+  it('a board whose only empty cell is a pad the tray stacks do not fit is lost', () => {
+    const { c, s, at } = mk({
+      pads: [[1, 0, 'S']],
+      start: [[0, -1, 'S'], [1, -1, 'G'], [-1, 0, 'S'], [-1, 1, 'G'], [0, 1, 'S']],
+      queue: ['O', 'O', 'G'],
+    });
+    expect(status(c, s)).toBe('playing');
+    const { state } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(state.stacks.filter((st, i) => !st.length && !c.blocked[i]).length).toBe(1);
+    expect(status(c, state)).toBe('lost');
+  });
+});
+
+describe('locked stacks and portals', () => {
+  it('a lock only loses pins to bursts of its key colour', () => {
+    const { c, s, at } = mk({ locked: [[0, -1, 'O', 'S', 1]], start: [[1, 0, 'OOOOO']], queue: ['OOOOO', 'G'] });
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events.map((e) => e.type)).toEqual(['pour', 'burst']);
+    expect(state.ice[at(0, -1)]).toBe(1);
+  });
+
+  it('a lock opens mid-cascade, then pulls through a portal and bursts', () => {
+    // (0,-1) is SS locked with key orange; a portal links it with (0,1)
+    const { c, s, at } = mk({
+      locked: [[0, -1, 'SS', 'O', 1]],
+      portals: [[0, -1, 0, 1]],
+      start: [[1, 0, 'OOOOO'], [1, -1, 'GSSSS'], [0, 1, 'SSSS'], [-1, 0, 'G']],
+      queue: ['OOOOO', 'G'],
+      goal: { total: 30 },
+    });
+    const { state, events } = place(c, s, { slot: 0, cell: at(0, 0) });
+    expect(events).toEqual([
+      { type: 'pour', from: at(1, 0), to: at(0, 0), color: 0, count: 5 },
+      { type: 'burst', cell: at(0, 0), color: 0, count: 10 },
+      { type: 'thaw', cell: at(0, -1), by: at(0, 0), left: 0 },
+      // the unlocked SS pulls from its E neighbour, then (after the six directions) through the portal
+      { type: 'pour', from: at(1, -1), to: at(0, -1), color: 1, count: 4 },
+      { type: 'pour', from: at(0, 1), to: at(0, -1), color: 1, count: 4 },
+      { type: 'burst', cell: at(0, -1), color: 1, count: 10 },
+    ]);
+    expect(state.cleared).toEqual([10, 10, 0]);
+    expect(status(c, state)).toBe('playing');
+  });
+
+  it('portal ends are neighbours of each other: a placed stack pulls through one', () => {
+    const { c, s, at } = mk({ portals: [[-1, 0, 1, 0]], start: [[1, 0, 'SOO']], queue: ['O'] });
+    const { events } = place(c, s, { slot: 0, cell: at(-1, 0) });
+    expect(events).toEqual([{ type: 'pour', from: at(1, 0), to: at(-1, 0), color: 0, count: 2 }]);
+    expect(() => mk({ portals: [[0, 0, 1, 0]] })).toThrow(/apart/);
+  });
+});
+
 /** Random board for the property tests; with `obstacles`, also cracked stone and frozen stacks. */
 function randomBoard(seed: number, obstacles = false) {
   const rng = mulberry32(seed);
@@ -233,20 +321,40 @@ function randomBoard(seed: number, obstacles = false) {
   const start: [number, number, string][] = [];
   const cracked: [number, number, number][] = [];
   const frozen: [number, number, string, number][] = [];
+  const locked: [number, number, string, string, number][] = [];
+  const pads: [number, number, string][] = [];
+  const fences: [number, number, number, number][] = [];
+  const portals: [number, number, number, number][] = [];
   const cells = cellsInRadius(radius);
   const free: [number, number][] = [];
+  const pick = () => colors[Math.floor(rng() * colors.length)];
   for (const a of cells) {
     const x = rng();
-    if (obstacles && x < 0.15) cracked.push([a.q, a.r, 1 + Math.floor(rng() * 3)]);
-    else if (obstacles && x < 0.3) frozen.push([a.q, a.r, stack(9), 1 + Math.floor(rng() * 3)]);
+    if (obstacles && x < 0.12) cracked.push([a.q, a.r, 1 + Math.floor(rng() * 3)]);
+    else if (obstacles && x < 0.22) frozen.push([a.q, a.r, stack(9), 1 + Math.floor(rng() * 3)]);
+    else if (obstacles && x < 0.32) locked.push([a.q, a.r, stack(9), pick(), rng() < 0.7 ? 1 : 2]);
     else if (x < 0.65) start.push([a.q, a.r, stack(9)]);
+    else if (obstacles && x < 0.72) pads.push([a.q, a.r, pick()]);
     else free.push([a.q, a.r]);
   }
   if (!free.length) {
     const a = start.pop()!;
     free.push([a[0], a[1]]);
   }
-  const level: LevelDef = { id: 'p', name: 'p', tip: '', radius, start, cracked, frozen, queue: [stack(12)], goal: { total: 999 }, par: 1 };
+  if (obstacles) {
+    // a few fences on random edges, and one portal between mirrored cells
+    for (let k = 0; k < 4; k++) {
+      const a = cells[Math.floor(rng() * cells.length)];
+      const d = [[1, 0], [0, 1], [-1, 1]][Math.floor(rng() * 3)];
+      const b = { q: a.q + d[0], r: a.r + d[1] };
+      if (Math.max(Math.abs(b.q), Math.abs(b.r), Math.abs(b.q + b.r)) > radius) continue;
+      if (fences.some((f) => f[0] === a.q && f[1] === a.r && f[2] === b.q && f[3] === b.r)) continue;
+      fences.push([a.q, a.r, b.q, b.r]);
+    }
+    const a = cells.filter((x) => Math.max(Math.abs(x.q), Math.abs(x.r), Math.abs(x.q + x.r)) === 2)[Math.floor(rng() * 12)];
+    portals.push([a.q, a.r, -a.q + 0, -a.r + 0]);
+  }
+  const level: LevelDef = { id: 'p', name: 'p', tip: '', radius, start, cracked, frozen, locked, pads, fences, portals, queue: [stack(12)], goal: { total: 999 }, par: 1 };
   return { level, free };
 }
 
@@ -277,17 +385,29 @@ describe('resolve: properties', () => {
   });
 
   it('with obstacles, every event lowers runs + cracks + ice by exactly 1 (so resolve always ends)', () => {
-    const kinds = { pour: 0, burst: 0, crack: 0, thaw: 0, broke: 0, thawed: 0 };
+    const kinds = { pour: 0, burst: 0, crack: 0, thaw: 0, broke: 0, thawed: 0, portal: 0, unlocked: 0 };
     for (let seed = 1; seed <= 2000; seed++) {
       const { level } = randomBoard(seed, true);
       const c = compile(level);
       const s = initialState(c);
       for (const m of legalMoves(c, s)) {
+        // colour pads: only the matching top colour may go there
+        if (c.pad[m.cell] >= 0) expect(c.pad[m.cell]).toBe(c.queue[0][c.queue[0].length - 1]);
         const { state, events: ev } = place(c, s, m);
         const board = { stacks: s.stacks.map((st) => st.slice()), cracks: s.cracks.slice(), ice: s.ice.slice() };
         board.stacks[m.cell] = c.queue[0].slice();
         let p = potential(board);
+        let burstColor = -1;
         for (const e of ev) {
+          // pours only between neighbours: never across a fence; portal partners count
+          if (e.type === 'pour') expect(c.nb[e.to]).toContain(e.from);
+          if (e.type === 'pour' && c.portal[e.to] === e.from) kinds.portal++;
+          if (e.type === 'burst') burstColor = e.color;
+          // a lock only loses pins to bursts of its key colour
+          if (e.type === 'thaw' && c.key[e.cell] >= 0) {
+            expect(burstColor).toBe(c.key[e.cell]);
+            if (!e.left) kinds.unlocked++;
+          }
           // a frozen stack never pours, receives or bursts; cracked stone holds nothing
           if (e.type === 'pour') expect(board.ice[e.from] + board.ice[e.to]).toBe(0);
           if (e.type === 'burst') expect(board.ice[e.cell]).toBe(0);

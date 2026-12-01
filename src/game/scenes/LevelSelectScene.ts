@@ -1,10 +1,13 @@
 import Phaser from 'phaser';
 import { SETS, levelId, levelNumber } from '../../core/sets';
 import { LEVELS, levelById } from '../../levels';
-import { drawCell, drawCrackedStone, drawIce, drawIcon, drawStack, drawStar } from '../draw';
+import { TILT, drawCell, drawCrackedStone, drawFence, drawIce, drawIcon, drawLock, drawPad, drawPortal, drawStack, drawStar } from '../draw';
 import { TILE_COLORS, UI } from '../palette';
 import { clearedCount, isSetOpen, isUnlocked, save, setStars, totalStars } from '../save';
 import { type Layout, background, button, layout, text } from '../ui';
+
+/** Each set's colour (progress bar, cleared tiles in its grid), by colour id. */
+const SET_COLORS = [0, 5, 1, 2, 3, 6, 4];
 
 /** Each set's emblem: what it is about, drawn small. */
 function emblem(g: Phaser.GameObjects.Graphics, set: number, x: number, y: number, r: number) {
@@ -13,6 +16,16 @@ function emblem(g: Phaser.GameObjects.Graphics, set: number, x: number, y: numbe
   else if (set === 3) {
     drawStack(g, [1, 1, 4], x, y, r);
     drawIce(g, x, y, r, 3, 1);
+  } else if (set === 4) {
+    drawStack(g, [2, 2], x, y, r);
+    drawFence(g, x + r * 0.95, y - r * 0.55 * TILT, x + r * 0.95, y + r * 0.55 * TILT, r * 0.4);
+  } else if (set === 5) {
+    drawPad(g, x, y, r * 1.1, 3);
+  } else if (set === 6) {
+    drawStack(g, [6, 6, 1], x, y, r);
+    drawLock(g, x, y, r, 3, 0);
+  } else if (set === 7) {
+    drawPortal(g, x, y, r * 1.1);
   } else drawStack(g, [0, 0, 1, 1, 1], x, y, r);
 }
 
@@ -81,7 +94,7 @@ export class LevelSelectScene extends Phaser.Scene {
       const s = k + 1;
       const open = isSetOpen(s);
       const g = this.add.graphics();
-      const col = TILE_COLORS[[0, 5, 1, 2, 6][k % 5]];
+      const col = TILE_COLORS[SET_COLORS[k % SET_COLORS.length]];
       const r = 18 * u;
       g.fillStyle(0x000000, 0.35);
       g.fillRoundedRect(x0, y + 6 * u, cardW, cardH, r);
@@ -128,7 +141,7 @@ export class LevelSelectScene extends Phaser.Scene {
     const gx = L.x + (L.w - gridW) / 2;
     const gapY = 14 * u;
     const sv = save();
-    const col = TILE_COLORS[[0, 5, 1, 2, 6][(s - 1) % 5]];
+    const col = TILE_COLORS[SET_COLORS[(s - 1) % SET_COLORS.length]];
     for (let pos = 1; pos <= set.size; pos++) {
       const id = levelId(s, pos);
       const lvl = levelById(id);

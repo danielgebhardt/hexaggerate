@@ -44,6 +44,17 @@ export interface Spec {
   cracked?: { n: Range; cracks: Range; where?: Where; arcs?: boolean; single?: boolean };
   /** Frozen stacks: how many, ice each, tiles each, and the share of goal colour inside. */
   frozen?: { n: Range; ice: Range; size: Range };
+  /**
+   * Fence lines: arcs along the boundary between ring d and ring d + 1 (d = 1 or 2), `len`
+   * ring-d cells long, n lines (mirrored through the centre when n is 2).
+   */
+  fences?: { n: Range; len: Range; ring?: number };
+  /** Colour pads on free cells, in the goal colour(s) or any burstable colour. */
+  pads?: { n: Range; goalColor?: boolean };
+  /** Locked stacks: how many, pins each, tiles each; the key is a burstable colour. */
+  locked?: { n: Range; pins: Range; size: Range };
+  /** Portals: pairs of mirrored cells (a and -a) at least 2 from the centre. */
+  portals?: { n: Range };
   /** Accepted par. */
   par: Range;
   /** A teaching level: the solution must break a stone / thaw a stack before its last placement. */
@@ -216,6 +227,18 @@ export function build(spec: Spec, seed: number): LevelDef {
       if (st) frozen.push([a.q, a.r, st, frozen.length ? int(rng, spec.frozen.ice) : spec.frozen.ice[1]]);
     }
   }
+  // locked stacks: like frozen ones, keyed to a burstable colour
+  const locked: [number, number, string, string, number][] = [];
+  if (spec.locked) {
+    const cells = takeCells(rng, cellsWhere(R, 'any'), int(rng, spec.locked.n), used);
+    for (const a of cells) {
+      const size = int(rng, spec.locked.size);
+      const st = makeStack(rng, pool, size, size >= 4 && rng() < 0.5 ? 2 : 1, goalColors ? pick(rng, [...goalColors]) : pick(rng, [...spec.colors]));
+      // the key is a colour not in the stack (its own tiles can't help open it), if there is one
+      const keys = [...spec.colors].filter((ch) => !st.includes(ch));
+      if (st) locked.push([a.q, a.r, st, pick(rng, keys.length ? keys : [...spec.colors]), locked.length ? int(rng, spec.locked.pins) : spec.locked.pins[1]]);
+    }
+  }
   // old towers
   const start: [number, number, string][] = [];
   if (spec.start) {
@@ -223,6 +246,54 @@ export function build(spec: Spec, seed: number): LevelDef {
     for (const a of cells) {
       const st = makeStack(rng, pool, int(rng, spec.startSize ?? [3, 6]), int(rng, [2, 3]));
       if (st) start.push([a.q, a.r, st]);
+    }
+  }
+  // colour pads on cells still free
+  const pads: [number, number, string][] = [];
+  if (spec.pads)
+    for (const a of takeCells(rng, cellsWhere(R, 'any'), int(rng, spec.pads.n), used))
+      pads.push([a.q, a.r, pick(rng, [...(spec.pads.goalColor && goalColors ? goalColors : spec.colors)])]);
+  // portals: mirrored pairs, anywhere but stone (cracked stone too: the audit turns it into plain stone)
+  const portals: [number, number, number, number][] = [];
+  if (spec.portals) {
+    const stone = new Set([...blocked, ...cracked].map(([q, r]) => `${q},${r}`));
+    const ends = shuffle(rng, cellsInRadius(R).filter((a) => distance(a, ORIGIN) >= 2 && !stone.has(key(a)) && !stone.has(`${-a.q + 0},${-a.r + 0}`)));
+    const taken = new Set<string>();
+    for (const a of ends) {
+      if (portals.length >= int(rng, spec.portals.n)) break;
+      const b = { q: -a.q + 0, r: -a.r + 0 };
+      if (taken.has(key(a)) || taken.has(key(b))) continue;
+      taken.add(key(a));
+      taken.add(key(b));
+      portals.push([a.q, a.r, b.q, b.r]);
+    }
+  }
+  // fence lines: arcs between ring d and ring d + 1 (edges next to stone are left out)
+  const fences: [number, number, number, number][] = [];
+  if (spec.fences) {
+    const stone = new Set(blocked.map(([q, r]) => `${q},${r}`));
+    const d = Math.min(spec.fences.ring ?? (R === 3 ? int(rng, [1, 2]) : 1), R - 1);
+    const rg = ring(d);
+    const lines = int(rng, spec.fences.n);
+    const len = int(rng, spec.fences.len);
+    const k0 = Math.floor(rng() * rg.length);
+    const seen = new Set<string>();
+    for (let line = 0; line < lines; line++) {
+      // the second line is the first one mirrored through the centre
+      const flip = line % 2 ? -1 : 1;
+      const start = line < 2 ? k0 : Math.floor(rng() * rg.length);
+      for (let j = 0; j < len; j++) {
+        const c0 = rg[(start + j) % rg.length];
+        const a = { q: flip * c0.q + 0, r: flip * c0.r + 0 };
+        for (const dir of DIRS) {
+          const b = { q: a.q + dir.q, r: a.r + dir.r };
+          if (distance(b, ORIGIN) !== d + 1 || stone.has(key(a)) || stone.has(key(b))) continue;
+          const id = [key(a), key(b)].sort().join('|');
+          if (seen.has(id)) continue;
+          seen.add(id);
+          fences.push([a.q, a.r, b.q, b.r]);
+        }
+      }
     }
   }
   // the queue takes every tile left
@@ -251,6 +322,10 @@ export function build(spec: Spec, seed: number): LevelDef {
   if (start.length) level.start = start;
   if (cracked.length) level.cracked = cracked.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
   if (frozen.length) level.frozen = frozen;
+  if (fences.length) level.fences = fences;
+  if (pads.length) level.pads = pads;
+  if (locked.length) level.locked = locked;
+  if (portals.length) level.portals = portals;
   return level;
 }
 

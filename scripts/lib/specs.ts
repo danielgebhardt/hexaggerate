@@ -104,6 +104,71 @@ const iceCrack = (thick: [number, number]): Family => ({
 // frozen stacks in the middle of a whole ring of cracked stone (radius 2)
 const iceCore: Family = { ...crackEasy, goalShare: 0.5, ...ice([2, 2], [1, 2]) };
 
+// ---------------------------------------------------------------- set 4: Fence Lines
+// Fences take merges away, so the solver works harder (par drifts above its bound): these
+// slots get a bigger budget. Small rooms keep the search small and make each fence count.
+const fences = (n: [number, number], len: [number, number], ring?: number) => ({ fences: { n, len, ...(ring ? { ring } : {}) } });
+// on radius 2, ring 1 has six cells: two mirrored arcs of 3 would close it (a moat), so arcs here are shorter
+const fenceEasy: Family = { ...R2, colors: 'OSP', style: 'mono', size: [2, 4], goal: 'total', goalShare: 0.5, ...fences([2, 2], [2, 2]), budget: 600_000 };
+const fenceRoom: Family = {
+  ...R2,
+  colors: 'OSP',
+  style: 'duo',
+  size: [2, 4],
+  goal: 'total',
+  goalShare: 0.6,
+  blocked: [4, 6],
+  where: 'rim',
+  clutter: 'G',
+  clutterTiles: [5, 8],
+  ...fences([1, 2], [2, 3]),
+  budget: 600_000,
+};
+// a fence all round the middle seven cells
+const fenceMoat: Family = { ...R2, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.6, ...fences([1, 1], [6, 6], 1), budget: 600_000 };
+// colour goals: 20 of about 30 goal-colour tiles
+const goal20 = { bursts: [3, 3] as [number, number], goalShare: 0.67 };
+const fenceGoal = (c: string, others: string): Family => ({ ...colorGoal(c, others, 'P'), ...goal20, ...fences([2, 2], [1, 2]), budget: 600_000 });
+const fenceCrack = (cracks: [number, number]): Family => ({ ...crackWall, clutter: 'G', ...wall([6, 8], cracks), ...fences([1, 2], [2, 3]), budget: 600_000 });
+const fenceIce = (thick: [number, number]): Family => ({ ...iceDuo, ...ice([2, 3], thick), ...fences([1, 2], [2, 3]), budget: 600_000 });
+const fenceTowers: Family = { ...towers, colors: 'OSP', start: [2, 3], ...fences([1, 2], [2, 3]), budget: 600_000 };
+
+// ---------------------------------------------------------------- set 5: Colour Pads
+const pads = (n: [number, number], goalColor = false) => ({ pads: { n, goalColor } });
+const padEasy: Family = { ...R2, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.55, blocked: [4, 6], where: 'rim', ...pads([2, 3]) };
+// pads in the middle of a ring of cracked stone: every cell counts
+const padRoom: Family = { ...crackEasy, goalShare: 0.5, ...pads([2, 3]) };
+const padTight: Family = { ...R2, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.6, blocked: [6, 8], where: 'rim', clutter: 'G', clutterTiles: [5, 8], ...pads([3, 5]) };
+const padGoal = (c: string, others: string): Family => ({ ...colorGoal(c, others, 'P'), ...goal20, blocked: [4, 6], where: 'rim', ...pads([2, 4], true) });
+const padFence: Family = { ...padEasy, goalShare: 0.6, ...fences([1, 2], [2, 3]), budget: 600_000 };
+const padIce = (thick: [number, number]): Family => ({ ...padEasy, goalShare: 0.6, ...ice([2, 2], thick) });
+const padTowers: Family = { ...towers, colors: 'OSP', start: [2, 3], blocked: [4, 6], where: 'rim', ...pads([2, 4]) };
+
+// ---------------------------------------------------------------- set 6: Padlocks
+const lock = (n: [number, number], pins: [number, number] = [1, 1], size: [number, number] = [3, 5]) => ({ locked: { n, pins, size } });
+const lockEasy: Family = { ...R2, colors: 'OS', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.55, ...lock([2, 2]) };
+// bigger locked stacks: their tiles are needed, so the solution opens them
+const lockMid: Family = { ...R2, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.6, ...lock([2, 3], [1, 2], [4, 6]) };
+const lockTight: Family = { ...lockMid, blocked: [2, 4], where: 'rim', clutter: 'G', clutterTiles: [5, 8] };
+const lockGoal = (c: string, others: string): Family => ({ ...colorGoal(c, others, 'P'), ...goal20, ...lock([2, 3], [1, 2]) });
+// a colour goal whose colour is partly locked away: the solution has to open the lock
+const lockColor: Family = { ...R2, colors: 'OS', style: 'duo', size: [2, 4], goal: 'O', bursts: [2, 2], slack: [2, 4], goalShare: 1, ...lock([1, 1], [1, 1], [4, 5]) };
+const lockCrack: Family = { ...lockMid, ...wall([6, 8], [1, 2]) };
+const lockFence: Family = { ...lockMid, ...fences([1, 2], [2, 3]), budget: 600_000 };
+const lockPad: Family = { ...lockMid, blocked: [2, 4], where: 'rim', ...pads([2, 3]) };
+const lockIce: Family = { ...lockMid, ...ice([1, 2], [1, 2]) };
+
+// ---------------------------------------------------------------- set 7: Portals
+const portals = (n: [number, number]) => ({ portals: { n } });
+const portalEasy: Family = { ...R2, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.6, blocked: [4, 6], where: 'rim', ...portals([1, 2]) };
+// a fence all round the middle; the portals link opposite rim cells
+const portalMoat: Family = { ...fenceMoat, ...portals([1, 2]) };
+const portalLock: Family = { ...portalEasy, ...lock([2, 2], [1, 2]) };
+const portalIce: Family = { ...portalEasy, ...ice([2, 2], [1, 2]) };
+const portalCrack: Family = { ...portalEasy, blocked: undefined, ...crack([8, 10], [1, 2]) };
+// portals add neighbours, so levels get easier: the harder ones need a tight board and junk
+const portalTight: Family = { ...R2, colors: 'OSP', style: 'duo', size: [2, 4], goal: 'total', goalShare: 0.65, blocked: [6, 8], where: 'rim', clutter: 'GB', clutterTiles: [5, 8], ...portals([1, 2]) };
+
 const spec = (id: string, tier: number, f: Family, name: string, tip: string): Spec => ({ id, tier, name, tip, ...f });
 
 export const SPECS: Spec[] = [
@@ -181,4 +246,111 @@ export const SPECS: Spec[] = [
   spec('ice-23', 5, { ...iceCrack([2, 3]), clutter: 'GB', goalShare: 0.5 }, 'Blizzard', 'Thick ice, cracked stone and junk. Plan every burst.'),
   spec('ice-24', 4, { ...iceCore, goalShare: 0.6, ...ice([2, 3], [1, 2]) }, 'Frozen Keep', 'Frozen stacks in a stone room. Break the walls and thaw the stacks.'),
   spec('ice-25', 5, { ...iceGoal('B', 'OS', [1, 3], true), ...wall([8, 10], [1, 2]) }, 'Ice Age', 'Only blue counts. Stone, ice and junk: everything at once.'),
+  // set 4: Fence Lines (levels 75–99)
+  spec('fence-01', 0, { ...fenceEasy, goalShare: 0.4, ...fences([1, 1], [3, 3]) }, 'Fenced Off', 'Nothing crosses a fence: stacks on either side never pour into each other.'),
+  spec('fence-02', 1, { ...fenceEasy, goalShare: 0.55 }, 'Picket', 'Look for the fences before you drop: a match across one is no help.'),
+  spec('fence-03', 1, { ...fenceEasy, ...fences([1, 1], [4, 4]) }, 'Long Fence', 'A long fence curls round the middle. Keep each colour on one side of it.'),
+  spec('fence-04', 2, fenceRoom, 'Paddock', 'Fences and stone make small paddocks. Fill each with as few colours as you can.'),
+  spec('fence-05', 2, { ...fenceRoom, colors: 'OSY' }, 'Hedgerow', 'A fence stops pours, not placements: you can build on either side.'),
+  spec('fence-06', 1, { ...fenceEasy, colors: 'OSPY' }, 'Stile', 'A breather: a few fences and plenty of room.'),
+  spec('fence-07', 3, fenceMoat, 'Moat', 'A fence rings the middle. Stacks inside and outside never meet.'),
+  spec('fence-08', 3, { ...fenceRoom, clutter: 'GB' }, 'Corral', 'Fences and junk. Pen the junk where it blocks nothing.'),
+  spec('fence-09', 3, fenceTowers, 'Old Walls', 'Old towers behind fences. Reach them from the open side.'),
+  spec('fence-10', 2, { ...fenceMoat, colors: 'OSG', goalShare: 0.5 }, 'Ring Road', 'The middle is fenced in. Decide which colours live inside.'),
+  spec('fence-11', 3, fenceGoal('Y', 'OS'), 'Fenced Gold', 'Only yellow counts. Fences keep it apart: find the side where it can meet.'),
+  spec('fence-12', 3, fenceCrack([1, 1]), 'Dry Stone', 'Cracked stone and fences: a burst never reaches across a fence.'),
+  spec('fence-13', 4, { ...fenceRoom, clutter: 'GB', goalShare: 0.65 }, 'Labyrinth', 'Fences everywhere. Plan which way each colour can flow.'),
+  spec('fence-14', 2, { ...fenceRoom, colors: 'OSY', clutter: undefined, goalShare: 0.55, ...fences([3, 3], [2, 3]) }, 'Patchwork', 'Small fences all over the board.'),
+  spec('fence-15', 3, fenceIce([1, 1]), 'Frost Fence', 'A frozen stack thaws only from its own side of a fence.'),
+  spec('fence-16', 4, { ...fenceMoat, clutter: 'G', clutterTiles: [5, 8] }, 'Castle', 'A fenced middle and junk to place. Don’t let the junk fill both sides.'),
+  spec('fence-17', 4, { ...fenceRoom, colors: 'OSPY', clutter: undefined, goalShare: 0.7 }, 'Allotments', 'Four colours, small plots. One colour to a plot if you can.'),
+  spec('fence-18', 3, fenceGoal('S', 'OY'), 'Sky Garden', 'Only sky blue counts. Fences decide where it can gather.'),
+  spec('fence-19', 4, { ...fenceCrack([1, 2]), clutter: 'GB' }, 'Rampart', 'Thicker stone behind fences. Burst on the stone’s own side.'),
+  spec('fence-20', 5, { ...fenceRoom, clutter: 'GB', goalShare: 0.7 }, 'Hemmed In', 'Tight paddocks and junk. Every placement has to count.'),
+  spec('fence-21', 3, { ...fenceTowers, ...fences([2, 2], [2, 2]) }, 'Fortress', 'Towers and long fences. Open the towers from the right side.'),
+  spec('fence-22', 4, fenceIce([1, 2]), 'Frozen Fields', 'Fences and thicker ice. Thaw each stack from its own side.'),
+  spec('fence-23', 5, { ...fenceCrack([1, 2]), clutter: 'GB' }, 'Barricade', 'Stone, fences and junk. Room is precious on both sides.'),
+  spec('fence-24', 4, { ...fenceGoal('V', 'OS'), blocked: [4, 6], where: 'rim' }, 'Pasture', 'Only vermillion counts. Herd it to one side of the fences.'),
+  spec('fence-25', 5, { ...fenceRoom, clutter: 'GB', goalShare: 0.7, ...fences([2, 2], [3, 3]) }, 'Boundary', 'Long fences, stone and junk: all you have learned about fences.'),
+
+  // set 5: Colour Pads (levels 100–124)
+  spec('pad-01', 0, { ...padEasy, teach: true }, 'Colour Pad', 'A colour pad only takes a stack whose top colour matches it.'),
+  spec('pad-02', 1, { ...padEasy, goalShare: 0.6 }, 'Matchmaker', 'Each pad waits for its own colour. Keep a matching stack for it.'),
+  spec('pad-03', 1, { ...padEasy, goalShare: 0.6, ...pads([3, 4]) }, 'Stepping Stones', 'More pads. Fill them with their colours and the rest of the board stays free.'),
+  spec('pad-04', 2, padRoom, 'Garden Pads', 'Pads in a small room ringed by cracked stone. Every cell counts.'),
+  spec('pad-05', 2, { ...padEasy, colors: 'OSG', goalShare: 0.6 }, 'Tiles', 'A pad stays a pad: when its stack pours away, it waits for its colour again.'),
+  spec('pad-06', 1, { ...padEasy, goalShare: 0.55, colors: 'OSY' }, 'Easy Pads', 'A breather: a few pads and room to spare.'),
+  spec('pad-07', 2, { ...padRoom, ...pads([2, 3], false) }, 'Lily Pads', 'Pads in a ring of stone. Break the stone for room, use the pads for merges.'),
+  spec('pad-08', 3, padTight, 'Reserved', 'Little room, and much of it reserved for one colour each.'),
+  spec('pad-09', 3, padGoal('Y', 'OS'), 'Golden Pads', 'Only yellow counts, and the pads want yellow. Put it where it can merge.'),
+  spec('pad-10', 2, padFence, 'Fenced Pads', 'Pads and fences. A pad behind a fence only merges on its own side.'),
+  spec('pad-11', 3, padTowers, 'Plinths', 'Old towers and pads. Uncover a pad’s colour where it can pour.'),
+  spec('pad-12', 3, padIce([1, 1]), 'Cold Pads', 'Frozen stacks and pads. Thaw what you need, fill the pads with their colours.'),
+  spec('pad-13', 4, { ...padTight, clutter: 'GB' }, 'Parking', 'Junk can never go on a pad. Keep free cells for it.'),
+  spec('pad-14', 2, { ...padRoom, goalShare: 0.55 }, 'Welcome Mat', 'A breather: pads in a small room, and a small goal.'),
+  spec('pad-15', 3, padGoal('S', 'OY'), 'Sky Pads', 'Only sky blue counts, and the pads take sky blue. Use them well.'),
+  spec('pad-16', 4, { ...padFence, clutter: 'G', clutterTiles: [5, 8] }, 'Checkpoint', 'Pads, fences and junk. Plan where the junk can go.'),
+  spec('pad-17', 4, { ...padTight, colors: 'OSPY', clutter: undefined }, 'Mosaic Floor', 'Four colours and many pads. Match them up.'),
+  spec('pad-18', 3, padIce([1, 2]), 'Ice Rink', 'Pads, and ice up to two layers. Thaw what the pads need.'),
+  spec('pad-19', 4, { ...padRoom, goalShare: 0.65, ...crack([12, 12], [1, 2]) }, 'Quarry Pads', 'Pads inside thicker stone. Break out early.'),
+  spec('pad-20', 5, { ...padTight, goalShare: 0.7 }, 'Full House', 'Tiny room, many pads, a big goal. Every cell counts.'),
+  spec('pad-21', 3, { ...padTowers, ...pads([3, 4]) }, 'Pedestals', 'Towers and many pads. Dig to the colours the pads need.'),
+  spec('pad-22', 4, { ...padGoal('G', 'OS'), blocked: [6, 8], clutter: 'PB' }, 'Green Room', 'Only green counts; the junk never fits a pad.'),
+  spec('pad-23', 5, { ...padTight, goalShare: 0.7, ...fences([1, 2], [2, 3]), budget: 600_000 }, 'Crowded', 'Pads, fences, stone and junk. Make every cell count.'),
+  spec('pad-24', 4, { ...padIce([1, 2]), ...wall([6, 8], [1, 1]), blocked: undefined }, 'Slippery', 'Ice, stone and pads. One burst can do a lot.'),
+  spec('pad-25', 5, { ...padTight, ...ice([1, 2], [1, 2]), clutter: 'GB' }, 'Grand Central', 'Pads, ice and junk: all you have learned about pads.'),
+
+  // set 6: Padlocks (levels 125–149)
+  spec('lock-01', 0, { ...R2, colors: 'OSP', style: 'mono', size: [2, 4], goal: 'total', goalShare: 0.5, ...lock([1, 2], [1, 1], [4, 6]), teach: true }, 'Padlocked', 'A locked stack opens only when its key colour bursts beside it.'),
+  spec('lock-02', 1, lockEasy, 'Key Ring', 'Look at each lock’s colour. Burst that colour beside it.'),
+  spec('lock-03', 1, { ...lockEasy, ...lock([2, 3], [1, 2]) }, 'Double Lock', 'Some locks have two pins: two bursts of the key colour.'),
+  spec('lock-04', 2, lockMid, 'Strongbox', 'Three colours and locks. Burst the right colour in the right place.'),
+  spec('lock-05', 2, { ...lockMid, colors: 'OSG' }, 'Combination', 'A burst of another colour does nothing to a lock. Plan for the key.'),
+  spec('lock-06', 1, { ...lockEasy, goalShare: 0.5 }, 'Spare Key', 'A breather: single pins and room to spare.'),
+  spec('lock-07', 2, lockTight, 'Vault', 'Stone, junk and locks. Open the locks before the room runs out.'),
+  spec('lock-08', 3, lockGoal('Y', 'OS'), 'Treasure', 'Only yellow counts, and some of it is locked away.'),
+  spec('lock-09', 3, lockCrack, 'Lock and Stone', 'Locks and cracked stone. One burst can do both.'),
+  spec('lock-10', 3, { ...lockColor, ...lock([1, 2], [2, 2], [4, 5]) }, 'Deadbolt', 'Only orange counts. Every lock has two pins: two bursts of its key colour beside it.'),
+  spec('lock-11', 3, lockFence, 'Locked Yard', 'Locks behind fences: the key must burst on the lock’s own side.'),
+  spec('lock-12', 3, lockPad, 'Keyhole', 'Locks and pads. The pads decide where each key colour can land.'),
+  spec('lock-13', 4, { ...lockTight, clutter: 'GB' }, 'Safe Room', 'Junk, stone and locks. Room is short; keys are shorter.'),
+  spec('lock-14', 2, { ...lockMid, colors: 'OP' }, 'Latch', 'Two colours, and locks with one or two pins.'),
+  spec('lock-15', 3, lockIce, 'Ice and Iron', 'Ice opens to any burst, a lock only to its key colour.'),
+  spec('lock-16', 4, lockGoal('S', 'OY'), 'Locked Sky', 'Only sky blue counts, and some of it is locked.'),
+  spec('lock-17', 3, { ...lockMid, colors: 'OSPY' }, 'Master Key', 'Four colours, four kinds of key. Plan your bursts.'),
+  spec('lock-18', 3, { ...lockPad, ...pads([3, 4]) }, 'Turnstile', 'Many pads and locks. Fill the pads with the keys.'),
+  spec('lock-19', 4, { ...lockColor, colors: 'OSP', ...lock([1, 2], [1, 2], [4, 5]), ...wall([6, 8], [2, 2]) }, 'Iron and Rock', 'Only orange counts. Thick stone and locks: burst where it helps both.'),
+  spec('lock-20', 5, { ...lockTight, goalShare: 0.7 }, 'Lockdown', 'Locks, stone, junk and a big goal. Every burst must count.'),
+  spec('lock-21', 4, { ...lockFence, ...fences([2, 2], [2, 2]) }, 'Gatehouse', 'Long fences and locks. Bring each key to the right side.'),
+  spec('lock-22', 4, { ...lockIce, ...ice([2, 2], [1, 2]) }, 'Cold Iron', 'More ice and locks. Thaw first, then find the keys.'),
+  spec('lock-23', 5, { ...lockTight, ...lock([3, 3], [1, 3]) }, 'Bank Job', 'Three locks, up to three pins. Plan every key.'),
+  spec('lock-24', 4, { ...lockGoal('G', 'OS'), ...wall([6, 8], [1, 1]) }, 'Green Vault', 'Only green counts. Break stone for room and burst the keys.'),
+  spec('lock-25', 5, { ...lockTight, ...pads([2, 3]), ...fences([1, 1], [2, 3]), budget: 600_000 }, 'Locksmith', 'Locks, pads, fences and junk: all you have learned about locks.'),
+
+  // set 7: Portals (levels 150–174)
+  spec('portal-01', 0, { ...portalEasy, teach: true }, 'Portal', 'Portal cells with the same number are neighbours: tiles pour through them.'),
+  spec('portal-02', 1, portalEasy, 'Shortcut', 'A match on the far side of a portal pours as if it were next door.'),
+  spec('portal-03', 1, { ...portalEasy, ...portals([2, 2]) }, 'Two Ways', 'Two portals. Check both ends before you drop.'),
+  spec('portal-04', 2, { ...portalTight, clutter: 'G', goalShare: 0.6 }, 'Wormhole', 'A burst reaches through a portal too.'),
+  spec('portal-05', 2, { ...portalTight, colors: 'OSY', clutter: 'G', goalShare: 0.6 }, 'Gateway', 'Use the portals to bring far colours together.'),
+  spec('portal-06', 1, { ...portalEasy, goalShare: 0.65 }, 'Easy Passage', 'A breather: portals and room to spare.'),
+  spec('portal-07', 2, portalMoat, 'Bridges', 'A fence rings the middle. Portals link opposite sides of the rim.'),
+  spec('portal-08', 3, { ...portalTight, clutter: 'G' }, 'Teleport', 'Junk and portals. Keep the junk off the portal cells.'),
+  spec('portal-09', 3, { ...portalTight, clutter: 'G', ...pads([2, 3]) }, 'Landing Pads', 'Portals and pads. Plan which colour lands where.'),
+  spec('portal-10', 2, { ...portalTight, clutter: 'G', goalShare: 0.6, ...portals([2, 2]) }, 'Junction', 'Several portals. Pick the one that joins the most.'),
+  spec('portal-11', 3, portalLock, 'Locked Gate', 'Locks and portals. A key burst reaches through a portal too.'),
+  spec('portal-12', 3, { ...portalTight, clutter: 'G', ...ice([2, 2], [1, 2]) }, 'Frozen Gate', 'Bursts reach through portals: thaw ice from far away.'),
+  spec('portal-13', 4, { ...portalMoat, clutter: 'G', clutterTiles: [5, 8] }, 'Island', 'A fenced middle, junk, and portals across the rim. Plan both sides.'),
+  spec('portal-14', 2, { ...portalTight, colors: 'OS', clutter: 'G', goalShare: 0.6 }, 'Hop', 'Two colours, a portal, and junk to park.'),
+  spec('portal-15', 3, { ...portalCrack, clutter: 'GB', clutterTiles: [5, 8], goalShare: 0.65 }, 'Rift', 'Cracked stone and portals. A burst reaches the far end of a portal too.'),
+  spec('portal-16', 4, portalTight, 'Warp Zone', 'Junk and portals. Every portal end is precious.'),
+  spec('portal-17', 4, { ...portalMoat, colors: 'OSPG', goalShare: 0.65 }, 'Orbit', 'Four colours around a fenced middle, joined by portals.'),
+  spec('portal-18', 3, { ...portalTight, clutter: 'G', ...pads([3, 4]) }, 'Relay', 'Many pads and portals. Chain them together.'),
+  spec('portal-19', 4, { ...portalTight, clutter: 'G', ...lock([2, 3], [1, 2], [4, 6]) }, 'Keyhole Gate', 'Locks and portals. Send the key colour through.'),
+  spec('portal-20', 5, { ...portalTight, goalShare: 0.7 }, 'Event Horizon', 'Junk, portals and a big goal. Every link counts.'),
+  spec('portal-21', 3, { ...portalIce, ...ice([2, 3], [1, 2]) }, 'Cold Gate', 'More ice and portals. Thaw from both ends.'),
+  spec('portal-22', 4, { ...portalCrack, clutter: 'GB', clutterTiles: [5, 8], goalShare: 0.7 }, 'Fault Gate', 'Stone, junk and portals. Break room through the portals.'),
+  spec('portal-23', 5, { ...portalTight, goalShare: 0.7, ...lock([2, 2], [1, 2], [4, 6]) }, 'Sealed Gate', 'Stone, junk, locks and portals. Plan every key.'),
+  spec('portal-24', 4, { ...portalTight, clutter: 'G', ...pads([2, 3]), ...ice([1, 2], [1, 2]) }, 'Crossroads Gate', 'Pads, ice and portals together.'),
+  spec('portal-25', 5, { ...portalTight, goalShare: 0.7, ...pads([2, 3]), ...fences([1, 1], [2, 3]), budget: 600_000 }, 'Grand Portal', 'Fences, pads, junk and portals: all you have learned.'),
 ];

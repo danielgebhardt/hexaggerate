@@ -45,6 +45,20 @@ export interface LevelDef {
    * until bursts on neighbouring cells have taken all its ice off; then it thaws and joins in.
    */
   frozen?: [number, number, string, number][];
+  /**
+   * Fences (set 4): [q1, r1, q2, r2], on the edge between two neighbouring cells. Those two
+   * cells are not neighbours: nothing pours across, and a burst doesn't reach across.
+   */
+  fences?: [number, number, number, number][];
+  /** Colour pads (set 5): [q, r, colour letter]. Only a stack whose top colour matches can be placed there. */
+  pads?: [number, number, string][];
+  /**
+   * Locked stacks (set 6): [q, r, stack, key colour letter, pins 1–3]. Like a frozen stack, but
+   * only a burst of the key colour beside it takes a pin off.
+   */
+  locked?: [number, number, string, string, number][];
+  /** Portals (set 7): [q1, r1, q2, r2]: two cells that are neighbours of each other as well. */
+  portals?: [number, number, number, number][];
   /** The fixed queue of stacks, dealt into the tray 3 at a time. */
   queue: string[];
   goal: LevelGoal;
@@ -54,7 +68,7 @@ export interface LevelDef {
   solution?: [number, number, number][];
 }
 
-/** Most cracks a stone, or ice layers a frozen stack, can have. */
+/** Most cracks a stone, ice layers a frozen stack, or pins a lock can have. */
 export const MAX_HOLD = 3;
 
 /** A placement: tray slot onto board cell (cell index in Compiled.cells). */
@@ -88,7 +102,10 @@ export interface CrackEvent {
   left: number;
 }
 
-/** A burst on `by` takes a layer of ice off the frozen stack on `cell`; `left` = 0: it thaws. */
+/**
+ * A burst on `by` takes a layer of ice (or, on a locked stack, a pin) off the stack on `cell`;
+ * `left` = 0: it thaws (unlocks) and joins in.
+ */
 export interface ThawEvent {
   type: 'thaw';
   cell: number;

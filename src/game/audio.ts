@@ -126,6 +126,22 @@ export const sfx = {
     noise(0.3, { type: 'highpass', freq: 4000, to: 9000, vol: 0.16 });
     [9, 7, 5].forEach((st, i) => tone(note(st, 523.25), 0.22, { vol: 0.09, type: 'triangle', delay: 0.04 + i * 0.06 }));
   },
+  /** A key-colour burst takes a pin out of a lock (`left` pins remain). */
+  pin(left: number) {
+    tone(1200 + left * 150, 0.05, { vol: 0.12, type: 'square' });
+    tone(900, 0.06, { vol: 0.08, type: 'triangle', delay: 0.04 });
+  },
+  /** A lock springs open: a metallic clack and a rising chime. */
+  unlock() {
+    noise(0.08, { type: 'bandpass', freq: 3200, q: 3, vol: 0.2 });
+    tone(330, 0.08, { vol: 0.16, type: 'square' });
+    [4, 7, 9].forEach((st, i) => tone(note(st, 523.25), 0.2, { vol: 0.09, type: 'triangle', delay: 0.06 + i * 0.05 }));
+  },
+  /** Tiles pour through a portal: a soft whoosh. */
+  portal() {
+    noise(0.25, { type: 'bandpass', freq: 600, to: 2400, q: 1.2, vol: 0.12 });
+    tone(330, 0.25, { to: 660, vol: 0.06, type: 'sine' });
+  },
   /** A drop where the stack can't go: it snaps back. */
   bump() {
     tone(150, 0.12, { to: 70, vol: 0.3 });

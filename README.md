@@ -24,14 +24,25 @@ Source of truth: the home lab's Forgejo (`https://git.lab.dgebhardt.com/daniel/h
   top show how many are left); when the last one goes, it breaks and the cell is yours to build on.
 - **Frozen stacks** (from level 50) sit under ice (the number shows its layers). They don't pour and nothing pours
   onto them. Every burst right beside one takes a layer off; when the last one goes, it thaws and joins in at once.
+- **Fences** (from level 75) run along the edge between two cells: nothing pours across a fence, and a burst
+  doesn't reach across it.
+- **Colour pads** (from level 100) only take a stack whose top colour matches the pad (its symbol shows which).
+- **Padlocks** (from level 125) lock a stack like ice does, but only a burst of the lock's colour right beside it
+  takes a pin out.
+- **Portals** (from level 150) come in numbered pairs: the two cells count as neighbours, so tiles pour through and
+  bursts reach through.
 
-74 levels in three sets; a level opens when the one before it is cleared.
+174 levels in seven sets; a level opens when the one before it is cleared.
 
 | Levels | Set | What's in it |
 | --- | --- | --- |
 | 1–24 | Basics | Two to five colours, old towers, colour goals, stone, and junk colours that can never make ten |
 | 25–49 | Cracked Stone | Bursts break cracked stone (1–3 cracks) and give the room back |
 | 50–74 | Deep Freeze | Bursts thaw frozen stacks (1–3 layers); later levels mix in cracked stone |
+| 75–99 | Fence Lines | Fences split the board; later levels mix in stone and ice |
+| 100–124 | Colour Pads | Cells that take one colour only |
+| 125–149 | Padlocks | Locked stacks that only their key colour opens |
+| 150–174 | Portals | Numbered pairs of far cells that are neighbours |
 
 Levels 1–5 were made by hand. The rest were made by a generator (`npm run generate`) from per-level specs: it keeps
 a candidate only if the solver proves its par within about a second, two simple bots (random and greedy) win about
@@ -50,7 +61,7 @@ npm test               # rules, solver vs brute force, every level's stored solu
 npm run build          # typecheck + production build into dist/
 npx playwright install --only-shell chromium   # once: the browser for the e2e checks
 npm run e2e            # plays a sample of levels with touch drags, UI flows, and the web-app check
-npm run e2e:all        # plays all 74 levels with touch drags
+npm run e2e:all        # plays all 174 levels with touch drags
 npm run levels         # pars, solver effort, bot win rates and the obstacle audit per level
 npm run levels:verify  # re-proves every par with the solver
 ```

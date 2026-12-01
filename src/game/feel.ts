@@ -34,6 +34,14 @@ export const FEEL = {
   ICE_SHARDS: 8,
   /** A thaw: the shell bursts into shards and fades. */
   THAW_MS: 380,
+  /** A pin coming out of a lock: the lock jolts. */
+  PIN_MS: 200,
+  /** A lock springing open: it pops up and fades while the chains fall. */
+  UNLOCK_MS: 380,
+  /** Chain links flying off an opened lock. */
+  UNLOCK_LINKS: 10,
+  /** Both ends of a portal flash while tiles pour through it. */
+  PORTAL_FLASH_MS: 320,
   /** A stack dropped where it can't go flies back to its tray slot. */
   SNAP_BACK_MS: 180,
   /** Undo: the board fades to the earlier position. */
