@@ -40,17 +40,18 @@
   - `pnpm install --frozen-lockfile`: install exactly what `pnpm-lock.yaml` says (downloads no browsers).
   - `pnpm dev`: dev server on the network (no service worker in dev). `?level=basics-03` opens a level directly;
     `?debug` (or 5 quick taps in the top-left corner) opens the diagnostics panel.
-  - `pnpm exec tsc --noEmit`: typecheck. `pnpm test`: unit tests (Vitest, about 10 s; it re-proves all 74 pars).
+  - `pnpm exec tsc --noEmit`: typecheck. `pnpm test`: unit tests (Vitest, about 20 s; it re-proves all 174 pars).
   - `pnpm build`: typecheck, then the production build into `dist/`.
   - `pnpm exec playwright install --only-shell chromium`: once, the browser for the e2e checks
     (`PLAYWRIGHT_BROWSERS_PATH` is respected). The e2e scripts use `PW_CHROMIUM` or `/opt/pw-browsers/chromium`
     instead when set/present.
   - `pnpm e2e`: build, then `e2e/play.ts` (a sample of levels' stored solutions with real touch drags at Pixel 7
     size, the drawn board checked after every drag: a win at par with 3 stars), `e2e/flows.ts` (undo, restart,
-    snap-back, tap to place, a loss, a stone breaking, a stack thawing, undo across both) and `node e2e/webapp.cjs`
-    (installable, service worker, offline). The sample: the first level of each set, every level that introduces
-    something, every fifth level (22 levels). About 9 minutes. `pnpm e2e:all` plays all 74 (about 30 minutes).
-    `pnpm exec tsx e2e/play.ts basics-02 --shots` runs one level and saves screenshots to `e2e/shots/` (gitignored).
+    snap-back, tap to place, a loss, a stone breaking, a stack thawing, undo across both, then a fence, a colour pad,
+    a padlock and a portal) and `node e2e/webapp.cjs` (installable, service worker, offline). The sample: the first
+    level of each set, every level that introduces something, every fifth level (45 levels). About 18 minutes.
+    `pnpm e2e:all` plays all 174 (about an hour). `pnpm exec tsx e2e/play.ts basics-02 --shots` runs one level
+    and saves screenshots to `e2e/shots/` (gitignored).
   - `pnpm levels`: per level, the solver's par and effort, random/greedy bot wins out of 200, how greedy loses,
     and the obstacle audit (not asserted). `pnpm levels --md` prints a markdown table.
   - `pnpm levels:verify`: re-proves every par with the solver and replays every stored solution (pnpm test
