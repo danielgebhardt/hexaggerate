@@ -3,7 +3,7 @@
  * open a level at Pixel 7 size, and touch the screen with real CDP touch events.
  *
  * The browser: PW_CHROMIUM if set, else /opt/pw-browsers/chromium if it exists, else
- * Playwright's own (npx playwright install --only-shell chromium).
+ * Playwright's own (pnpm exec playwright install --only-shell chromium).
  */
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -39,7 +39,7 @@ export interface Info {
 export async function start(opts: { shots?: boolean } = {}): Promise<{ browser: Browser; ctx: BrowserContext; server: PreviewServer; url: string }> {
   // test the production build, as it ships
   if (!process.env.E2E_NO_BUILD) await build({ root, logLevel: 'error' });
-  if (!existsSync(join(root, 'dist/index.html'))) throw new Error('dist/ is missing: run npm run build');
+  if (!existsSync(join(root, 'dist/index.html'))) throw new Error('dist/ is missing: run pnpm build');
   const server = await preview({ root, preview: { port: 4321, strictPort: false }, logLevel: 'error' });
   const url = server.resolvedUrls!.local[0];
   const exe = process.env.PW_CHROMIUM ?? (existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined);

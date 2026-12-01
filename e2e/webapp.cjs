@@ -6,9 +6,9 @@
  *      game's name (drawn on screen); a level opens offline too.
  *   4. No page errors along the way.
  *
- * Usage: npm run build && node e2e/webapp.cjs
- * Uses the project's `playwright` dev dependency (installed by npm ci; it downloads no browsers).
- * The browser comes from `npx playwright install --only-shell chromium`; /opt/pw-browsers/chromium
+ * Usage: pnpm build && node e2e/webapp.cjs
+ * Uses the project's `playwright` dev dependency (installed by pnpm install --frozen-lockfile; it downloads no browsers).
+ * The browser comes from `pnpm exec playwright install --only-shell chromium`; /opt/pw-browsers/chromium
  * is used instead when it exists.
  */
 const { chromium } = require('playwright');
@@ -49,7 +49,7 @@ const fail = (msg) => {
 
 (async () => {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
-    fail('dist/index.html is missing: run npm run build first');
+    fail('dist/index.html is missing: run pnpm build first');
     return;
   }
   const server = await serve();

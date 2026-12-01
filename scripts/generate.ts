@@ -1,12 +1,12 @@
 /**
  * Level factory: makes the levels of scripts/lib/specs.ts.
  *
- *   npx tsx scripts/generate.ts                       # every unfrozen slot
- *   npx tsx scripts/generate.ts --only '^crack-'      # slots whose id matches
- *   npx tsx scripts/generate.ts --tries 120 --want 4  # seeds per slot, stop a slot at 4 keepers
- *   npx tsx scripts/generate.ts --threads 2           # worker threads (default 2: shared CPU)
- *   npx tsx scripts/generate.ts --select              # only choose from the candidates so far
- *   npx tsx scripts/generate.ts --select --pick ice-01=832252348   # choose this keeper for a slot
+ *   pnpm exec tsx scripts/generate.ts                                   # every unfrozen slot
+ *   pnpm exec tsx scripts/generate.ts --only '^crack-'                  # slots whose id matches
+ *   pnpm exec tsx scripts/generate.ts --tries 120 --want 4              # seeds per slot, stop a slot at 4 keepers
+ *   pnpm exec tsx scripts/generate.ts --threads 2                       # worker threads (default 2: shared CPU)
+ *   pnpm exec tsx scripts/generate.ts --select                          # only choose from the candidates so far
+ *   pnpm exec tsx scripts/generate.ts --select --pick ice-01=832252348  # choose this keeper for a slot
  *
  * For each slot it builds candidates from the slot's spec, one seed each, in worker threads
  * (round-robin over the slots), and keeps a candidate only if

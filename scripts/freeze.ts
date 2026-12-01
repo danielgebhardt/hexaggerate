@@ -3,8 +3,8 @@
  * Existing pins are never changed. tests/levels.test.ts fails if a frozen level (or its par)
  * is edited, and scripts/generate.ts never touches a frozen id.
  *
- *   npx tsx scripts/freeze.ts            # every unfrozen level
- *   npx tsx scripts/freeze.ts '^crack-'  # only ids matching
+ *   pnpm exec tsx scripts/freeze.ts            # every unfrozen level
+ *   pnpm exec tsx scripts/freeze.ts '^crack-'  # only ids matching
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { levelHash } from '../src/core/levelhash';

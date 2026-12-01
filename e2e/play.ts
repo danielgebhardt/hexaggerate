@@ -4,10 +4,10 @@
  * drawn board must match the rules (stacks, cracked stone, ice), and the level must end in
  * a win at par with 3 stars, saved.
  *
- *   npx tsx e2e/play.ts                    # the sample (below; builds first)
- *   npx tsx e2e/play.ts --all              # all levels (npm run e2e:all)
- *   npx tsx e2e/play.ts basics-02 ice-01   # some levels
- *   npx tsx e2e/play.ts --shots            # also save screenshots to e2e/shots/
+ *   pnpm exec tsx e2e/play.ts                   # the sample (below; builds first)
+ *   pnpm exec tsx e2e/play.ts --all             # all levels (pnpm e2e:all)
+ *   pnpm exec tsx e2e/play.ts basics-02 ice-01  # some levels
+ *   pnpm exec tsx e2e/play.ts --shots           # also save screenshots to e2e/shots/
  *
  * The sample: the first level of each set, every level that introduces something, and every
  * fifth level.
