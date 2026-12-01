@@ -22,6 +22,8 @@ async function boot() {
   // ?level=basics-03 opens a level directly (tests, debugging)
   const params = new URLSearchParams(location.search);
   const startLevel = params.get('level');
+  // ?speed=4 plays the board's animations 4x as fast (1 to 10; the e2e checks use it)
+  const speed = Number(params.get('speed'));
 
   const game = new Phaser.Game({
     type: Phaser.WEBGL,
@@ -38,6 +40,7 @@ async function boot() {
       preBoot: (g) => {
         g.registry.set('dpr', dpr);
         if (startLevel && levelById(startLevel)) g.registry.set('startLevel', startLevel);
+        if (speed >= 1 && speed <= 10) g.registry.set('speed', speed);
       },
     },
   });

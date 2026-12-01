@@ -61,12 +61,15 @@ export async function idle(page: Page): Promise<Info> {
   throw new Error('the board stayed busy');
 }
 
+/** Animation speed for the checks (?speed): E2E_SPEED=1 plays them as on a phone. */
+export const SPEED = Number(process.env.E2E_SPEED ?? 4);
+
 /** Open a level directly, close its tip card, and return the page with a CDP session for touches. */
 export async function openLevel(ctx: BrowserContext, url: string, id: string) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${url}?level=${id}`);
+  await page.goto(`${url}?level=${id}&speed=${SPEED}`);
   await page.waitForFunction((id) => (window as any).__hex?.play?.info().id === id, id, { timeout: 20000 });
   await page.waitForTimeout(300);
   const first = await info(page);

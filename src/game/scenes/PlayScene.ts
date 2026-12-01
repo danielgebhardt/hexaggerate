@@ -99,6 +99,10 @@ export class PlayScene extends Phaser.Scene {
     this.level = levelById(data?.id ?? '') ?? LEVELS[0];
     this.session = data?.session && data.session.level.id === this.level.id ? data.session : new Session(this.level);
     this.busy = 0;
+    // every animation here runs on this scene's tweens and clock: ?speed scales them all alike
+    const speed = (this.registry.get('speed') as number | undefined) ?? 1;
+    this.tweens.timeScale = speed;
+    this.time.timeScale = speed;
     this.overlay = null;
     this.overlayC = null;
     this.selected = -1;
